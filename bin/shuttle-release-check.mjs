@@ -1,4 +1,4 @@
-import { fork } from 'node:child_process';
+import { fork, execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -19,9 +19,9 @@ export async function checkRelease(db, revision) {
     ADMIN_PASSWORD_HASH: bcrypt.hashSync(password, 10), SESSION_SECRET: randomBytes(32).toString('hex')
   } });
   let cookie = '';
-  async function request(path, data) {
+  async function request(path, data, timeout = 15000) {
     return fetch(base + path, { method: data ? 'POST' : 'GET', redirect: 'manual',
-      headers: { origin: base, cookie, accept: 'text/html' }, body: data ? new URLSearchParams(data) : undefined, signal: AbortSignal.timeout(15000) });
+      headers: { origin: base, cookie, accept: 'text/html' }, body: data ? new URLSearchParams(data) : undefined, signal: AbortSignal.timeout(timeout) });
   }
   function expectRedirect(response) {
     if (![302, 303].includes(response.status)) throw new Error('Fixture form returned HTTP ' + response.status);
@@ -51,6 +51,25 @@ export async function checkRelease(db, revision) {
     if (!checked.ok || !(await checked.text()).includes('Fixture updated')) throw new Error('Fixture notification did not persist');
     const receipt = await db.shuttlePreview.findFirstOrThrow({ where: { workspace, id } });
     if (!receipt.appliedAt || !receipt.readAt) throw new Error('Fixture receipt was incomplete');
+    const grant = await db.shuttleEtsyConnection.findUnique({ where: { id: 'development' }, select: { connectedAt: true } });
+    if (grant) {
+      try {
+        let check = await db.shuttleEtsyCheck.findFirst({ where: { id: 'development', connectedAt: grant.connectedAt } });
+        const firstCheck = !check;
+        if (!check) {
+          await request('/shuttle?/verifyEtsy', {}, 85000);
+          check = await db.shuttleEtsyCheck.findFirst({ where: { id: 'development', connectedAt: grant.connectedAt } });
+        }
+        if (check) {
+          console.log('Development Etsy seller checks', JSON.stringify({ checked: check.checkedAt, report: check.report }));
+          if (firstCheck) {
+            try {
+              execFileSync(process.execPath, ['bin/shuttle-audit.mjs', '--seller'], { stdio: 'inherit', timeout: 90000 });
+            } catch { console.log('Development seller match audit incomplete. Seller capability results are retained.'); }
+          }
+        } else console.log('Development Etsy seller check incomplete. See Connections.');
+      } catch { console.log('Development Etsy seller check unavailable. Fixture checks passed.'); }
+    }
   } finally {
     child.kill('SIGTERM');
     child.disconnect?.();

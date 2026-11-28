@@ -108,7 +108,7 @@
     <section id="connections" class="panel"><h2>Connections</h2><div class="notice"><div><strong>Etsy seller account</strong><small>{data.connected ? 'Development OAuth connected' : 'Development authorization pending'}</small></div>
       {#if data.hosted}<a class="btn-outline" href="/api/etsy/install" data-sveltekit-reload>{data.connected ? 'Reconnect Etsy' : 'Connect Etsy'}</a>{/if}</div>
       {#if data.connected}<form method="POST" action={action('verifyEtsy')}><button class="btn-outline">Test refresh and seller reads</button></form>{/if}
-      {#if form?.report}<ul>{#each form.report as line}<li>{line}</li>{/each}</ul>{/if}
+      {#if data.lastCheck}<p class="evidence">Seller reads checked {time(data.lastCheck.checkedAt)} MT.</p><ul>{#each data.lastCheck.report as line}<li>{line}</li>{/each}</ul>{:else if form?.report}<ul>{#each form.report as line}<li>{line}</li>{/each}</ul>{/if}
       <p class="evidence">Automatic sync and inventory writes are disabled.</p>
     </section>
   </div>

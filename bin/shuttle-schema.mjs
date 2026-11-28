@@ -12,15 +12,17 @@ try {
   const [target] = await db.$queryRaw`SELECT to_regclass('"Settings"') IS NOT NULL AS baseline, ssl, version FROM pg_stat_ssl WHERE pid=pg_backend_pid()`;
   if (!target?.baseline) throw new Error('Expected the existing Meridian development database');
   console.log('Development database TLS:', target.ssl ? target.version : 'unavailable');
-  const migration = readFileSync('prisma/migrations/20261128000000_shuttle_fixtures/migration.sql', 'utf8');
-  const statements = migration.replace(/^--.*$/gm, '').split(';').map(s => s.trim()).filter(Boolean);
-  if (statements.shift() !== 'BEGIN' || statements.pop() !== 'COMMIT') throw new Error('Unexpected migration format');
-  await db.$transaction(async tx => {
-    for (const sql of statements) {
-      if (!/^CREATE (?:TABLE|(?:UNIQUE )?INDEX) IF NOT EXISTS "Shuttle/.test(sql)) throw new Error('Expected additive Shuttle DDL');
-      await tx.$executeRawUnsafe(sql);
-    }
-  });
+  for (const name of ['20261128000000_shuttle_fixtures', '20261128010000_shuttle_etsy_check']) {
+    const migration = readFileSync('prisma/migrations/' + name + '/migration.sql', 'utf8');
+    const statements = migration.replace(/^--.*$/gm, '').split(';').map(s => s.trim()).filter(Boolean);
+    if (statements.shift() !== 'BEGIN' || statements.pop() !== 'COMMIT') throw new Error('Unexpected migration format');
+    await db.$transaction(async tx => {
+      for (const sql of statements) {
+        if (!/^CREATE (?:TABLE|(?:UNIQUE )?INDEX) IF NOT EXISTS "Shuttle/.test(sql)) throw new Error('Expected additive Shuttle DDL');
+        await tx.$executeRawUnsafe(sql);
+      }
+    });
+  }
   await checkRelease(db, revision);
   await db.shuttleDeployment.upsert({ where: { id: revision }, create: { id: revision }, update: { checkedAt: new Date() } });
   console.log('Fixture sign-in, preview, apply, notification and read-back passed for', revision);

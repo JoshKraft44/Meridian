@@ -31,8 +31,10 @@ export const load: PageServerLoad = async event => {
     where: { id, workspace: name, shopifyKey: selected.item.key, etsyKey: selected.target.key, direction }
   }) : null;
   const hosted = hostedDevelopment();
-  const connected = hosted && Boolean(await db.shuttleEtsyConnection.findUnique({ where: { id: 'development' }, select: { id: true } }));
-  return { filtered, total: rows.length, selected, diff, direction, query, status, sort, notices, hosted, connected,
+  const grant = hosted ? await db.shuttleEtsyConnection.findUnique({ where: { id: 'development' }, select: { connectedAt: true } }) : null;
+  const lastCheck = grant ? await db.shuttleEtsyCheck.findFirst({ where: { id: 'development', connectedAt: grant.connectedAt } }) : null;
+  const connected = Boolean(grant);
+  return { filtered, total: rows.length, selected, diff, direction, query, status, sort, notices, hosted, connected, lastCheck: lastCheck ? { checkedAt: lastCheck.checkedAt.toISOString(), report: lastCheck.report } : null,
     options: etsy.map(e => ({ key: e.key, title: e.fields.title, available: !rows.some(r => r.target?.key === e.key && r.item.key !== selected?.item.key) })),
     preview: preview ? { id: preview.id, changes: preview.changes as unknown as Difference[], applied: Boolean(preview.appliedAt) } : null };
 };

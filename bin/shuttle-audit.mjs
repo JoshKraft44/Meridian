@@ -1,10 +1,14 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { allowedTarget, hostedDevelopment } from '../src/lib/server/shuttle/target.mjs';
+
+const seller = process.argv.includes('--seller');
+if (seller && !(allowedTarget() && hostedDevelopment())) throw new Error('Seller checks require the hosted development database');
 
 const { SHOPIFY_SHOP: shop, SHOPIFY_CLIENT_ID, SHOPIFY_CLIENT_SECRET, ETSY_KEYSTRING, ETSY_SHARED_SECRET } = process.env;
 if (!/^[a-z0-9-]+\.myshopify\.com$/i.test(shop ?? '')) throw new Error('Expected a configured myshopify.com domain');
 
 const auth = await fetch(`https://${shop}/admin/oauth/access_token`, {
-  method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+  method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12000), headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
   body: new URLSearchParams({ grant_type: 'client_credentials', client_id: SHOPIFY_CLIENT_ID, client_secret: SHOPIFY_CLIENT_SECRET })
 });
 if (!auth.ok) throw new Error(`Shopify token request returned HTTP ${auth.status}`);
@@ -12,7 +16,7 @@ const { access_token } = await auth.json();
 async function query(query, variables = {}) {
   for (let i = 0; i < 4; i++) {
     const response = await fetch(`https://${shop}/admin/api/2026-10/graphql.json`, {
-      method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': access_token },
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12000), headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': access_token },
       body: JSON.stringify({ query, variables })
     });
     if (!response.ok) throw new Error(`Shopify read returned HTTP ${response.status}`);
@@ -90,18 +94,50 @@ console.log(JSON.stringify({ shopify: stats, missingScopes, locationsRead: grant
 
 if (ETSY_KEYSTRING && ETSY_SHARED_SECRET) {
   const headers = { 'x-api-key': ETSY_KEYSTRING + ':' + ETSY_SHARED_SECRET };
+  let grant;
+  if (seller) {
+    const { PrismaClient } = await import('@prisma/client');
+    const db = new PrismaClient();
+    try {
+      grant = await db.shuttleEtsyConnection.findUniqueOrThrow({ where: { id: 'development' }, select: { accessToken: true, shopId: true, expiresAt: true } });
+    } finally { await db.$disconnect(); }
+    if (grant.expiresAt <= new Date()) throw new Error('Run the separate development token refresh first');
+  }
+  const checked = new Map();
+  const sellerStats = { ownerMismatch: 0, inventoryReads: 0, products: 0, offerings: 0, productsWithSku: 0, offeringsWithSku: 0, inventoryStatus: {} };
+  const ownerHeaders = grant ? { ...headers, Authorization: 'Bearer ' + grant.accessToken } : headers;
   const base = 'https://openapi.etsy.com/v3/application/';
-  const ping = await fetch(base + 'openapi-ping', { headers, redirect: 'error' });
+  const ping = await fetch(base + 'openapi-ping', { headers, redirect: 'error', signal: AbortSignal.timeout(12000) });
   const results = { attempted: 0, readable: 0, unavailable: 0, withListingTimestamp: 0, imagesRead: 0,
     sameListingFilenameEvidence: 0, otherProductFilenameEvidence: 0, httpStatusCounts: {} };
   for (const [id, owners] of [...ids].slice(0, 10)) {
-    const res = await fetch(base + 'listings/' + id + '?includes=Images', { headers, redirect: 'error' });
+    const res = await fetch(base + 'listings/' + id + '?includes=Images', { headers: ownerHeaders, redirect: 'error', signal: AbortSignal.timeout(12000) });
     results.attempted++;
     results.httpStatusCounts[res.status] = (results.httpStatusCounts[res.status] ?? 0) + 1;
     if (!res.ok) { results.unavailable++; if ([401,403,429].includes(res.status)) break; continue; }
     const listing = await res.json();
     if (String(listing.listing_id) !== id) { results.unavailable++; continue; }
     results.readable++;
+    if (grant) {
+      if (String(listing.shop_id) !== grant.shopId) { sellerStats.ownerMismatch++; continue; }
+      const inv = await fetch(base + 'listings/' + id + '/inventory', { headers: ownerHeaders, redirect: 'error', signal: AbortSignal.timeout(12000) });
+      sellerStats.inventoryStatus[inv.status] = (sellerStats.inventoryStatus[inv.status] ?? 0) + 1;
+      const listingSkus = new Set();
+      if (inv.ok) {
+        sellerStats.inventoryReads++;
+        const data = await inv.json();
+        for (const product of data.products ?? []) {
+          sellerStats.products++;
+          const count = product.offerings?.length ?? 0;
+          sellerStats.offerings += count;
+          if (!product.sku?.trim()) continue;
+          sellerStats.productsWithSku++;
+          sellerStats.offeringsWithSku += count;
+          listingSkus.add(product.sku.trim());
+        }
+      }
+      checked.set(id, { skus: listingSkus, images: (listing.images ?? []).map(i => String(i.listing_image_id)) });
+    }
     if (listing.updated_timestamp > 0 || listing.last_modified_timestamp > 0) results.withListingTimestamp++;
     for (const image of listing.images ?? []) {
       results.imagesRead++;
@@ -110,5 +146,20 @@ if (ETSY_KEYSTRING && ETSY_SHARED_SECRET) {
       if (matches.some(owner => !owners.includes(owner))) results.otherProductFilenameEvidence++;
     }
   }
-  console.log(JSON.stringify({ etsyPublicKeyPing: ping.status, etsyPublicListingSample: results }, null, 2));
+  console.log(JSON.stringify({ etsyPublicKeyPing: ping.status, [seller ? 'etsySellerListingSample' : 'etsyPublicListingSample']: results }, null, 2));
+  if (seller) {
+    const claims = new Map();
+    const rows = products.map(product => {
+      const skuValues = product.variants.nodes.map(v => v.sku?.trim()).filter(Boolean);
+      const storedId = product.metafields.nodes.find(m => m.key === 'etsy_id')?.value.trim();
+      const candidates = [...checked].filter(([key, listing]) => storedId === key || skuValues.some(s => listing.skus.has(s)) ||
+        listing.images.some(imageId => imageIds.get(imageId)?.includes(product.id))).map(([key]) => key);
+      for (const key of candidates) claims.set(key, (claims.get(key) ?? 0) + 1);
+      return { candidates, storedId };
+    });
+    const conflicts = rows.filter(({ candidates, storedId }) => candidates.length > 1 || candidates.some(k => claims.get(k) > 1 || (storedId && storedId !== k))).length;
+    console.log('Development seller match audit', JSON.stringify({ ...sellerStats, shopifySample: rows.length, etsyOwnedSample: checked.size,
+      noCandidateInSample: rows.filter(r => !r.candidates.length).length, withCandidate: rows.filter(r => r.candidates.length).length,
+      ambiguousOrContradictory: conflicts, storedIdsOutsideSample: rows.filter(r => r.storedId && !checked.has(r.storedId)).length }));
+  }
 }

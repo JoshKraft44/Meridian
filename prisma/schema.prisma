@@ -518,3 +518,10 @@ model ShuttleEtsyConnection {
   expiresAt    DateTime
   connectedAt  DateTime @default(now())
 }
+
+model ShuttleEtsyCheck {
+  id          String   @id
+  connectedAt DateTime
+  checkedAt   DateTime
+  report      String[]
+}
