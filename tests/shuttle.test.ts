@@ -1,0 +1,91 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { PrismaClient } from '@prisma/client';
+import { differences, matchCatalog } from '../src/lib/shuttle/catalog';
+import { fixtures } from '../src/lib/shuttle/fixtures';
+import { applyPreview, confirmPair, createPreview, openWorkspace, readNotice, workspaceView } from '../src/lib/server/shuttle/workspace';
+import { allowedTarget, hostedDevelopment, development } from '../src/lib/server/shuttle/target.mjs';
+import { db } from '../src/lib/db';
+
+const shopify = fixtures.filter(f => f.side === 'SHOPIFY'), etsy = fixtures.filter(f => f.side === 'ETSY');
+const main = shopify[0], target = etsy[0];
+
+test('matches require unique, consistent listing IDs, image IDs or SKUs', () => {
+  const rows = matchCatalog(shopify, etsy);
+  assert.deepEqual(rows.map(r => r.status), ['matched','matched','matched','review','review','unmatched']);
+  assert.match(rows[0].reason, /Listing ID/);
+  assert.equal(rows[1].reason, 'SKU');
+  assert.equal(rows[2].reason, 'Image ID');
+  assert.deepEqual(rows[3].candidates, ['E204','E205']);
+  const contradictory = { ...main, skus: ['DISH-02'] };
+  assert.equal(matchCatalog([contradictory], etsy)[0].status, 'review');
+  const duplicated = { ...main, key: 'copy' };
+  assert.ok(matchCatalog([main, duplicated], etsy).every(r => r.status === 'review'));
+  assert.deepEqual(matchCatalog([{ ...main, etsyId: undefined, skus: ['  '] }], [{ ...target, skus: [''] }])[0].status, 'unmatched');
+});
+
+test('directions preserve target units, reject loss and stop reverse changes', () => {
+  const changes = differences(main, target);
+  const fields = { ...target.fields };
+  for (const change of changes.filter(c => !c.reason)) Object.assign(fields, { [change.key]: change.after });
+  assert.deepEqual(fields.weight, { value: 6.3493, unit: 'oz' });
+  assert.equal(fields.dimensions?.unit, 'in');
+  assert.ok(differences({ ...target, fields }, main).every(c => c.reason));
+  assert.ok(changes.find(c => c.key === 'inventory')?.reason);
+  assert.ok(changes.find(c => c.key === 'images')?.reason);
+  const restrictions = differences(shopify[1], etsy[1]);
+  for (const key of ['description','dimensions','shippingProfile']) assert.ok(restrictions.find(c => c.key === key)?.reason);
+  const mismatched = differences(shopify[3], etsy[3]);
+  for (const key of ['variations','tags','weight']) assert.ok(mismatched.find(c => c.key === key)?.reason);
+});
+test('production IDs, external databases and enabled schedulers fail closed', () => {
+  const config = { RAILWAY_PROJECT_ID: development.project, RAILWAY_ENVIRONMENT_ID: development.environment, RAILWAY_SERVICE_ID: development.service,
+    DATABASE_URL: 'postgresql://shuttle@' + development.database + '/db', DISABLE_SCHEDULER: 'true', PUBLIC_APP_URL: 'https://' + development.host };
+  assert.ok(allowedTarget(config));
+  assert.ok(!allowedTarget({ ...config, RAILWAY_ENVIRONMENT_ID: 'production' }));
+  assert.ok(!allowedTarget({ ...config, DISABLE_SCHEDULER: 'false' }));
+  assert.ok(!allowedTarget({ ...config, DATABASE_URL: 'postgresql://another.host/db' }));
+});
+test('Postgres TLS, selection, concurrency, stale previews and notifications survive new connections', async () => {
+  assert.ok(allowedTarget() && !hostedDevelopment() && process.env.SHUTTLE_FIXTURES === 'true', 'Use bin/shuttle-local.sh');
+  const name = 'test-' + randomUUID();
+  const independent = new PrismaClient();
+  try {
+    const [session] = await db.$queryRaw<{ ssl: boolean; version: string }[]>`select ssl, version from pg_stat_ssl where pid=pg_backend_pid()`;
+    assert.equal(session.ssl, true);
+    assert.match(session.version, /^TLSv1\.[23]$/);
+    await openWorkspace(name);
+    await assert.rejects(createPreview(name, 'S104', 'SHOPIFY_TO_ETSY', ['title']), /unique match/);
+    await confirmPair(name, 'S104', 'E204');
+    await assert.rejects(confirmPair(name, 'S105', 'E204'), /already matches/);
+    await assert.rejects(createPreview(name, 'S101', 'SHOPIFY_TO_ETSY', ['inventory']), /supported/);
+    await assert.rejects(createPreview(name, 'S101', 'SHOPIFY_TO_ETSY', ['bogus']), /supported/);
+    const stale = await createPreview(name, 'S101', 'ETSY_TO_SHOPIFY', ['tags']);
+    const [a,b] = await Promise.all([createPreview(name, 'S101', 'SHOPIFY_TO_ETSY', ['title','weight']), createPreview(name, 'S101', 'SHOPIFY_TO_ETSY', ['weight','title','weight'])]);
+    assert.equal(a.id, b.id);
+    assert.equal((await independent.shuttleFixture.findFirstOrThrow({ where: { workspace: name, key: 'E201' } })).version, 1);
+    await assert.rejects(applyPreview('other-' + name, a.id), /not be found/);
+    const applies = await Promise.all([applyPreview(name, a.id), applyPreview(name, a.id)]);
+    assert.deepEqual(applies.map(r => r.replay).sort(), [false,true]);
+    assert.equal((await applyPreview(name, a.id)).replay, true);
+    await assert.rejects(applyPreview(name, stale.id), /fresh preview/);
+    const view = await workspaceView(name), row = view.rows.find(r => r.item.key === 'S101')!;
+    assert.equal(row.target!.version, 2);
+    assert.deepEqual(row.target!.fields.tags, target.fields.tags);
+    assert.ok(differences(row.target!, row.item).every(c => !['title','weight'].includes(c.key)));
+    assert.equal(view.notices.length, 1);
+    await readNotice(name, a.id);
+    await independent.$disconnect();
+    const persisted = await independent.shuttlePreview.findUniqueOrThrow({ where: { id: a.id } });
+    assert.ok(persisted.appliedAt && persisted.readAt);
+    const confirmed = await independent.shuttleMatch.findFirstOrThrow({ where: { workspace: name, shopifyKey: 'S104' } });
+    assert.equal(confirmed.etsyKey, 'E204');
+  } finally {
+    await independent.$disconnect();
+    await db.shuttlePreview.deleteMany({ where: { workspace: name } });
+    await db.shuttleMatch.deleteMany({ where: { workspace: name } });
+    await db.shuttleFixture.deleteMany({ where: { workspace: name } });
+    await db.$disconnect();
+  }
+});

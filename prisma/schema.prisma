@@ -468,3 +468,53 @@ model StudioProductView {
 
   @@index([viewedAt])
 }
+
+model ShuttleFixture {
+  workspace String
+  side      Platform
+  key       String
+  fields    Json
+  version   Int      @default(1)
+  updatedAt DateTime
+
+  @@id([workspace, side, key])
+}
+
+model ShuttleMatch {
+  workspace  String
+  shopifyKey String
+  etsyKey    String
+
+  @@id([workspace, shopifyKey])
+  @@unique([workspace, etsyKey])
+}
+
+model ShuttlePreview {
+  id            String    @id
+  workspace     String
+  shopifyKey    String
+  etsyKey       String
+  direction     String
+  sourceVersion Int
+  targetVersion Int
+  changes       Json
+  createdAt     DateTime  @default(now())
+  appliedAt     DateTime?
+  readAt        DateTime?
+
+  @@index([workspace, appliedAt])
+}
+
+model ShuttleDeployment {
+  id        String   @id
+  checkedAt DateTime @default(now())
+}
+
+model ShuttleEtsyConnection {
+  id           String   @id
+  shopId       String
+  accessToken  String
+  refreshToken String
+  expiresAt    DateTime
+  connectedAt  DateTime @default(now())
+}

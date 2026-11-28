@@ -7,13 +7,13 @@ Target `codex/shuttle-cloud-setup` → Railway **development / shuttle-dev**. On
 | Checkout | Read AGENTS.md and docs/cloud-development.md at 8e6bec9. Remote branch matched. |
 | Credentials and deployment | Railway projectToken and serviceInstance verified development / shuttle-dev, with all three saved IDs matching. The remote branch accepted the preflight commit. Verify the new deployment separately. |
 | Node, installation, Prisma, checks and build | Node 22.23.5, npm ci, Prisma generate, isolated db push, npm run check and npm run build passed on the baseline. Check reported 16 pre-existing UI warnings. |
-| Local persistence | Check the isolated local database with Prisma across connections. |
+| Local persistence | Passed on 127.0.0.1:55432 with Prisma and TLS 1.3. Created the schema; a fresh client connection read the persisted fixture, manual match, receipt and read state. |
 | Hosted schema and persistence | Run development pre-deploy inside Railway. Verify a fixture preview and a persistent notification through the deployed app after signing in. |
 | Shopify | Read-only Admin API 2026-10 sample: first 40 products, 50 variants, 275 images, one location. All 40 product and 50 variant timestamps and 50 weights were present. Variant image reads succeeded with no assigned variant images. No missing grants for these reads. |
 | Etsy | Application key ping previously passed. Independent development callback, consent, refresh, listings, inventory, images, shipping profiles, dimensions and timestamps still need live evidence. No production tokens. |
 | Matching and field compatibility | First 40 products: 20 distinct shuttle.etsy_id values, 2/50 variants with a SKU (the same SKU on 2 products), zero explicit image-ID metafields, 272/275 image filenames with an Etsy-like ID. Four filename IDs occur on multiple products. Public Etsy reads confirmed 10/10 sampled listing IDs, 95 images, 87 filename IDs on the expected product and 10 timestamps. Other links, offerings and catalog-wide ambiguity remain unverified. More Shopify pages exist. |
 | Design | Original Shuttle screens and update-menu screenshot pending from owner. No visual parity claim. |
-| Notifications and safety | In-app test destination first. No live writes, inventory changes or automatic sync. |
+| Notifications and safety | Four automated fixture tests passed, including simultaneous retries, deduplication, stale and reverse previews, field restrictions, receipt persistence and locked targets. The in-app notification is the test destination. External delivery is unconfigured. |
 | Browser and resilience | Exercise both directions, filters, sorting, manual matches, selected previews, retries, replay, duplicate suppression, reverse sync and persistence. |
 
 Keep fixture results separate from live integration results. Record deployment ID and browser evidence before marking the hosted build complete.

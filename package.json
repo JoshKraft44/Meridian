@@ -5,6 +5,7 @@
   "engines": { "node": "22.x" },
   "scripts": {
     "dev": "vite dev",
+    "test:shuttle": "tsx --test tests/shuttle.test.ts",
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
