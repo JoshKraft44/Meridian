@@ -30,6 +30,7 @@ try:
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=shutil.which("chromium"), headless=True)
         page = browser.new_page(viewport={"width": 1280, "height": 920})
+        page.set_default_timeout(8000)
         page.goto(base + "/shuttle")
         expect(page).to_have_url(re.compile(r"/login$"))
         page.get_by_label("Username").fill(user)
@@ -119,7 +120,8 @@ try:
             raise AssertionError("Fixture catalog exceeds mobile viewport")
         assert page.request.post(base + "/api/sync").status == 404
         page.get_by_role("link", name=re.compile("Meridian Antler Addiction")).click()
-        expect(page.get_by_role("link", name="Shuttle", exact=True)).to_be_visible()
+        expect(page.locator('aside').get_by_role("link", name="Shuttle", exact=True)).to_be_visible()
+        assert page.request.get(base + '/').ok
         page.get_by_role("link", name="Shuttle", exact=True).click()
         page.get_by_role("button", name="Sign out").click()
         expect(page.get_by_label("Password")).to_be_visible()

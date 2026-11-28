@@ -1,5 +1,6 @@
 import type { PageServerLoad } from './$types';
 import { db } from '$lib/db';
+import { getSettings } from '$lib/server/settings';
 import { Platform } from '@prisma/client';
 import { getProfitSummary, getRevenueTimeSeries, getCostBreakdown } from '$lib/server/profit';
 import { getTakedownAlerts } from '$lib/server/products/alerts';
@@ -23,11 +24,7 @@ export const load: PageServerLoad = async ({ url }) => {
     ({ start, end } = getPresetRange(preset));
   }
 
-  const settings = await db.settings.upsert({
-    where: { id: 'singleton' },
-    create: { id: 'singleton' },
-    update: {}
-  });
+  const settings = await getSettings();
 
   const payoutPlatformWhere = platform === 'all'
     ? {}

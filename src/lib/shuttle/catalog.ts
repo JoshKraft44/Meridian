@@ -3,7 +3,7 @@ export type Direction = 'SHOPIFY_TO_ETSY' | 'ETSY_TO_SHOPIFY';
 export type Weight = { value: number; unit: 'g' | 'oz' | 'kg' | 'lb' };
 export type Size = { length: number; width: number; height: number; unit: 'cm' | 'in' };
 export type Money = { cents: number; currency: string };
-export type StockVariant = { id: string; name: string; sku: string; quantity: number | null; price?: Money | null; weight?: Weight | null };
+export type StockVariant = { id: string; name: string; sku: string; etsyProductId?: string; quantity: number | null; price?: Money | null; weight?: Weight | null };
 export type Photo = { id: string; url?: string; etsyId?: string; alt?: string };
 export type Fields = {
   title: string;
@@ -25,7 +25,7 @@ export const labels = {
 export type FieldKey = keyof Fields;
 export const fieldKeys = Object.keys(labels) as FieldKey[];
 export type Listing = {
-  key: string; side: Side; skus: string[]; etsyId?: string; etsyImageIds: string[];
+  key: string; side: Side; snapshotSchema?: number; skus: string[]; etsyId?: string; etsyImageIds: string[];
   mappedDimensions: boolean; variantCount: number; fields: Fields; updatedAt: string | null; version: number;
   state?: string; createdAt?: string | null; importedAt?: string | null; transferredAt?: string | null;
   url?: string; groups?: string[]; photos?: Photo[]; variants?: StockVariant[];
@@ -44,17 +44,30 @@ export function matchCatalog(shopify: Listing[], etsy: Listing[], manual: Manual
   const confirmed = new Map(manual.map(pair => [pair.shopifyKey, pair.etsyKey]));
   const reserved = new Set(confirmed.values());
   const claims = new Map<string, number>();
+  const byImage = new Map<string, Set<string>>();
+  const bySku = new Map<string, Set<string>>();
+  function index(map: Map<string, Set<string>>, value: string, key: string) {
+    if (!value) return;
+    const candidates = map.get(value) ?? new Set();
+    candidates.add(key);
+    map.set(value, candidates);
+  }
+  for (const listing of etsy) {
+    for (const image of listing.etsyImageIds) index(byImage, image, listing.key);
+    for (const sku of listing.skus) index(bySku, sku.trim(), listing.key);
+  }
   const evidence = shopify.map(item => {
-    const signals = new Map<string, string[]>();
-    const skus = new Set(item.skus.map(s => s.trim()).filter(Boolean));
-    for (const candidate of etsy) {
-      const reasons = [];
-      if (item.etsyId === candidate.key) reasons.push('Listing ID');
-      if (item.etsyImageIds.some(id => id && candidate.etsyImageIds.includes(id))) reasons.push('Image ID');
-      if (candidate.skus.some(sku => skus.has(sku.trim()))) reasons.push('SKU');
-      if (!reasons.length) continue;
-      signals.set(candidate.key, reasons);
-      if (!confirmed.has(item.key) && !unlinked.includes(item.key)) claims.set(candidate.key, (claims.get(candidate.key) ?? 0) + 1);
+    const signals = new Map<string, Set<string>>();
+    function record(key: string, reason: string) {
+      const reasons = signals.get(key) ?? new Set();
+      reasons.add(reason);
+      signals.set(key, reasons);
+    }
+    if (item.etsyId && etsyByKey.has(item.etsyId)) record(item.etsyId, 'Listing ID');
+    for (const image of item.etsyImageIds) for (const key of byImage.get(image) ?? []) record(key, 'Image ID');
+    for (const sku of item.skus) for (const key of bySku.get(sku.trim()) ?? []) record(key, 'SKU');
+    if (!confirmed.has(item.key) && !unlinked.includes(item.key)) for (const key of signals.keys()) {
+      claims.set(key, (claims.get(key) ?? 0) + 1);
     }
     return { item, signals };
   });
@@ -74,7 +87,11 @@ export function matchCatalog(shopify: Listing[], etsy: Listing[], manual: Manual
     if (candidates.length > 1 || (claims.get(key) ?? 0) > 1 || reserved.has(key)) {
       return { ...base, status: 'review', reason: 'Conflicting or shared evidence' };
     }
-    return { ...base, target: etsyByKey.get(key)!, status: 'matched', reason: signals.get(key)!.join(' + ') };
+    const target = etsyByKey.get(key)!;
+    const reasons = signals.get(key)!;
+    if (!reasons.has('Listing ID') && (item.evidenceComplete === false || target.evidenceComplete === false) &&
+        !reasons.has('Image ID')) return { ...base, status: 'review', reason: 'Incomplete media or variant evidence' };
+    return { ...base, target, status: 'matched', reason: [...reasons].join(' + ') };
   });
 }
 
@@ -95,7 +112,8 @@ export function variantPairs(source: Listing, target: Listing) {
   const option = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase();
   const pairs = left.map(a => {
     const sku = a.sku.trim(), name = option(a.name);
-    const candidates = right.filter(b => (sku && b.sku.trim() === sku) || (name && option(b.name) === name));
+    const candidates = right.filter(b => (a.etsyProductId && a.etsyProductId === b.id) || (b.etsyProductId && b.etsyProductId === a.id) ||
+      (sku && b.sku.trim() === sku) || (name && option(b.name) === name));
     return { source: a, target: candidates.length === 1 ? candidates[0] : null, ambiguous: candidates.length > 1 };
   });
   for (const pair of pairs) {
@@ -192,7 +210,10 @@ export function differences(source: Listing, target: Listing): Difference[] {
         else if (!images.additions.length) reason = 'Destination-only images are retained.';
         break;
       }
-      case 'inventory': reason = 'Inventory updates are disabled.'; break;
+      case 'inventory':
+        if (from === null || before === null || source.variantCount !== 1 || target.variantCount !== 1) reason = 'Stock updates require a known quantity and one mapped variant.';
+        else if (Number(from) < 0) reason = 'Negative stock requires review.';
+        break;
     }
     if (key === 'dimensions' && before && after && !reason) {
       // Prisma JSON objects can come back with keys in a different order.

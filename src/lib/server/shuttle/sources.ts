@@ -91,6 +91,8 @@ export async function* shopifyListings(): AsyncGenerator<Listing[]> {
       pageInfo{hasNextPage endCursor}
       nodes{id handle title descriptionHtml status updatedAt createdAt onlineStoreUrl tags totalInventory
         etsy:metafield(namespace:"shuttle",key:"etsy_id"){value}
+        etsyVariants:metafield(namespace:"shuttle",key:"variant_ids"){value}
+        etsyProduct:metafield(namespace:"shuttle",key:"etsy_product_id"){value}
         collections(first:25){nodes{title}}
         media(first:50){pageInfo{hasNextPage} nodes{... on MediaImage{image{id url altText}}}}
         variants(first:50){pageInfo{hasNextPage} nodes{id title sku price inventoryQuantity inventoryItem{tracked measurement{weight{value unit}}}}}
@@ -98,9 +100,18 @@ export async function* shopifyListings(): AsyncGenerator<Listing[]> {
     }}`, { after });
     const page: { nodes: any[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } = result.products;
     yield page.nodes.map(p => {
+      const links = new Map<string, string | null>();
+      try {
+        const saved: unknown = JSON.parse(p.etsyVariants?.value ?? '{}');
+        if (saved && typeof saved === 'object' && !Array.isArray(saved)) for (const [etsy, shopify] of Object.entries(saved)) {
+          const shop = String(shopify);
+          if (/^\d+$/.test(etsy) && /^\d+$/.test(shop)) links.set(shop, links.has(shop) ? null : etsy);
+        }
+      } catch { /* Invalid legacy metafields provide no matching evidence. */ }
       const variants: StockVariant[] = p.variants.nodes.map((v: any) => {
         const w = v.inventoryItem?.measurement?.weight;
-        return { id: id(v.id), name: v.title, sku: v.sku ?? '', quantity: v.inventoryItem?.tracked ? quantity(v.inventoryQuantity) : null,
+        const mapped = links.has(id(v.id)) ? links.get(id(v.id)) : p.variants.nodes.length === 1 ? p.etsyProduct?.value : null;
+        return { id: id(v.id), ...(mapped && /^\d+$/.test(mapped) ? { etsyProductId: mapped } : {}), name: v.title, sku: v.sku ?? '', quantity: v.inventoryItem?.tracked ? quantity(v.inventoryQuantity) : null,
           price: money(Number(v.price), currency), weight: w ? weight(w.value, shopifyUnits[w.unit]) : null };
       });
       const photos: Photo[] = p.media.nodes.flatMap((m: any) => {
@@ -117,7 +128,7 @@ export async function* shopifyListings(): AsyncGenerator<Listing[]> {
         ...(etsyId ? { etsyId } : {}), mappedDimensions: false, variantCount: variants.length, variants,
         variantsComplete: !p.variants.pageInfo.hasNextPage, photosComplete: !p.media.pageInfo.hasNextPage,
         photos, groups: p.collections.nodes.map((c: { title: string }) => c.title), state: p.status.toLowerCase(),
-        updatedAt: timestamp(p.updatedAt), createdAt: timestamp(p.createdAt),
+        updatedAt: timestamp(p.updatedAt), createdAt: timestamp(p.createdAt), evidenceComplete: !p.variants.pageInfo.hasNextPage && !p.media.pageInfo.hasNextPage,
         url: validUrl(p.onlineStoreUrl) ?? `https://${env.SHOPIFY_SHOP}/admin/products/${id(p.id)}`,
         shippingNote: profile ? profile.name + ' · No confirmed Shopify dimensions metafield.' : 'Delivery profile assignment is mixed or unavailable. No confirmed Shopify dimensions metafield.',
         fields: {
@@ -155,7 +166,7 @@ function etsyListing(row: any, sections: Map<string, string>, profiles: Map<stri
     evidenceComplete: Array.isArray(rawPhotos) && (!row.has_variations || !!source),
     variantsComplete: !!source || row.has_variations === false, photosComplete: Array.isArray(rawPhotos),
     photos, groups: [sections.get(String(row.shop_section_id)) ?? 'Unsectioned'], state: text(row.state),
-    updatedAt: timestamp(row.updated_timestamp || row.last_modified_timestamp), createdAt: timestamp(row.creation_timestamp),
+    updatedAt: timestamp(row.updated_timestamp || row.last_modified_timestamp), createdAt: timestamp(row.original_creation_timestamp || row.created_timestamp || row.creation_timestamp),
     url: validUrl(row.url) ?? 'https://www.etsy.com/listing/' + key, variantCount: variants.length || (row.has_variations ? 0 : 1),
     mappedDimensions: true, ...(profile ? { shippingNote: profiles.get(profile) ?? 'Etsy shipping profile #' + profile } : {}),
     fields: {

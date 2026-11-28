@@ -16,7 +16,8 @@ function workspace(event: RequestEvent) {
 }
 
 function isLive(url: URL, name: string) {
-  return hostedDevelopment() && url.searchParams.get('mode') !== 'fixture' && !name.startsWith('release-smoke-');
+  const mode = url.searchParams.get('mode');
+  return hostedDevelopment() && (mode === 'live' || (mode !== 'fixture' && !name.startsWith('release-smoke-')));
 }
 function listingSide(form: FormData): Side {
   const side = form.get('side');
@@ -90,7 +91,7 @@ export const load: PageServerLoad = async event => {
   const lastCheck = grant ? await db.shuttleEtsyCheck.findFirst({ where: { id: 'development', connectedAt: grant.connectedAt } }) : null;
   const options = selected?.shopify ? etsy.filter(item => !paired.has(item.key) || item.key === selected.etsy?.key) : rows.filter(row => !row.target).map(row => row.item);
   return {
-    entries: filtered.slice((page - 1) * pageSize, page * pageSize), matched: paired.size, total: entries.length, filtered: filtered.length,
+    entries: filtered.slice((page - 1) * pageSize, page * pageSize), matched: paired.size, reviewCount: entries.filter(r => r.status === 'review').length, total: entries.length, filtered: filtered.length,
     selected, query, view, match, state, group, groups, sort, discrepancy, changed, page, pageCount, live, hosted, connected: !!grant,
     direction, source, target, diff, expected, pane: params.get('pane'), options: options.map(i => ({ key: i.key, title: i.fields.title })),
     lastCheck: lastCheck ? { checkedAt: lastCheck.checkedAt.toISOString(), report: lastCheck.report } : null,

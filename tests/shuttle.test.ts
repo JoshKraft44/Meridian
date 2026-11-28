@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
-import { differences, matchCatalog } from '../src/lib/shuttle/catalog';
+import { compareImages, differences, matchCatalog, variantPairs } from '../src/lib/shuttle/catalog';
 import { fixtures } from '../src/lib/shuttle/fixtures';
-import { applyPreview, confirmPair, createPreview, openWorkspace, readNotice, workspaceView } from '../src/lib/server/shuttle/workspace';
+import { applyPreview, applyTransfer, confirmPair, createPreview, createTransfer, openWorkspace, readNotice, unlinkPair, workspaceView } from '../src/lib/server/shuttle/workspace';
 import { allowedTarget, hostedDevelopment, development } from '../src/lib/server/shuttle/target.mjs';
 import { db } from '../src/lib/db';
 import { etsyRead } from '../src/lib/server/shuttle/etsy-read.mjs';
@@ -33,13 +33,24 @@ test('directions preserve target units, reject loss and stop reverse changes', (
   assert.deepEqual(fields.weight, { value: 6.3493, unit: 'oz' });
   assert.equal(fields.dimensions?.unit, 'in');
   assert.ok(differences({ ...target, fields }, main).every(c => c.reason));
-  assert.ok(changes.find(c => c.key === 'inventory')?.reason);
+  assert.equal(changes.find(c => c.key === 'inventory')?.reason, null);
   assert.ok(changes.find(c => c.key === 'images')?.reason);
   const restrictions = differences(shopify[1], etsy[1]);
   for (const key of ['description','dimensions','shippingProfile']) assert.ok(restrictions.find(c => c.key === key)?.reason);
   const mismatched = differences(shopify[3], etsy[3]);
   for (const key of ['variations','tags','weight']) assert.ok(mismatched.find(c => c.key === key)?.reason);
 });
+test('image additions and stored variant links use provider identities', () => {
+  const a = { ...main, photos: [{ id: 'shop-10', etsyId: '10', url: 'https://shop.example/original' }] };
+  const b = { ...target, photos: [{ id: '10', etsyId: '10', url: 'https://etsy.example/renamed' }] };
+  assert.equal(compareImages(a, b).equivalent, true);
+  const added = { ...b, photos: [...b.photos, { id: '11', etsyId: '11', url: 'https://etsy.example/extra' }] };
+  assert.deepEqual(compareImages(added, a).additions.map(photo => photo.id), ['11']);
+  const link = { id: 'x', name: 'Red', sku: '', quantity: 2, etsyProductId: '10' };
+  const counterpart = { id: '10', name: 'Crimson', sku: '', quantity: 0 };
+  assert.equal(variantPairs({ ...main, variants: [link] }, { ...target, variants: [counterpart] })[0].target?.id, '10');
+});
+
 test('production IDs, external databases and enabled schedulers fail closed', () => {
   const config = { RAILWAY_PROJECT_ID: development.project, RAILWAY_ENVIRONMENT_ID: development.environment, RAILWAY_SERVICE_ID: development.service,
     DATABASE_URL: 'postgresql://shuttle@' + development.database + '/db', DISABLE_SCHEDULER: 'true', PUBLIC_APP_URL: 'https://' + development.host };
@@ -60,8 +71,19 @@ test('Postgres TLS, selection, concurrency, stale previews and notifications sur
     await assert.rejects(createPreview(name, 'S104', 'SHOPIFY_TO_ETSY', ['title']), /unique match/);
     await confirmPair(name, 'S104', 'E204');
     await assert.rejects(confirmPair(name, 'S105', 'E204'), /already matches/);
-    await assert.rejects(createPreview(name, 'S101', 'SHOPIFY_TO_ETSY', ['inventory']), /supported/);
+    await assert.rejects(createPreview(name, 'S104', 'SHOPIFY_TO_ETSY', ['variations']), /supported/);
     await assert.rejects(createPreview(name, 'S101', 'SHOPIFY_TO_ETSY', ['bogus']), /supported/);
+    const draft = await createTransfer(name, 'SHOPIFY', 'S106', 1);
+    const transfers = await Promise.all([applyTransfer(name, draft.id), applyTransfer(name, draft.id)]);
+    assert.equal(transfers[0], transfers[1]);
+    assert.equal(await independent.shuttleFixture.count({ where: { workspace: name, side: 'ETSY', key: transfers[0] } }), 1);
+    let transferred = (await workspaceView(name)).rows.find(r => r.item.key === 'S106');
+    assert.equal(transferred?.target?.key, transfers[0]);
+    assert.equal(transferred?.target?.fields.inventory, 0);
+    await unlinkPair(name, 'S106');
+    transferred = (await workspaceView(name)).rows.find(r => r.item.key === 'S106');
+    assert.equal(transferred?.reason, 'Manually unlinked');
+    assert.equal(transferred?.target, null);
     const stale = await createPreview(name, 'S101', 'ETSY_TO_SHOPIFY', ['tags']);
     const [a,b] = await Promise.all([createPreview(name, 'S101', 'SHOPIFY_TO_ETSY', ['title','weight']), createPreview(name, 'S101', 'SHOPIFY_TO_ETSY', ['weight','title','weight'])]);
     assert.equal(a.id, b.id);
@@ -84,6 +106,8 @@ test('Postgres TLS, selection, concurrency, stale previews and notifications sur
     assert.equal(confirmed.etsyKey, 'E204');
   } finally {
     await independent.$disconnect();
+    await db.shuttleTransfer.deleteMany({ where: { workspace: name } });
+    await db.shuttleUnlink.deleteMany({ where: { workspace: name } });
     await db.shuttlePreview.deleteMany({ where: { workspace: name } });
     await db.shuttleMatch.deleteMany({ where: { workspace: name } });
     await db.shuttleFixture.deleteMany({ where: { workspace: name } });

@@ -4,7 +4,7 @@ import type { Listing, Side } from '$lib/shuttle/catalog';
 import { FixtureError, liveWorkspaceView, workspaceView } from './workspace';
 import { allowedTarget, hostedDevelopment } from './target.mjs';
 import { etsyReader, shopifyReader } from './sources';
-import { importCatalog } from './import';
+import { importCatalog, snapshotSchema } from './import';
 
 type Sale = {
   id: string; side: Side; key: string; variant?: string;
@@ -157,7 +157,9 @@ export function startShuttleReads() {
     const last = await db.shuttleCatalogRun.findMany();
     for (const side of ['SHOPIFY', 'ETSY'] as const) {
       const snapshot = last.find(row => row.side === side);
-      if (!snapshot?.importedAt || +snapshot.importedAt < Date.now() - 6 * 3600_000) await importCatalog(side);
+      const item = await db.shuttleCatalogItem.findFirst({ where: { side }, select: { snapshot: true } });
+      if (!snapshot?.importedAt || +snapshot.importedAt < Date.now() - 6 * 3600_000 ||
+        (item && (item.snapshot as unknown as Listing).snapshotSchema !== snapshotSchema)) await importCatalog(side);
     }
     await Promise.allSettled([pollSales(owner, 'SHOPIFY'), pollSales(owner, 'ETSY')]);
   };

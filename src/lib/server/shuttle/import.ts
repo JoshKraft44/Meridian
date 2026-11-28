@@ -5,6 +5,8 @@ import type { Listing, Side } from '$lib/shuttle/catalog';
 import { hostedDevelopment, allowedTarget } from './target.mjs';
 import { readListings } from './sources';
 
+export const snapshotSchema = 2;
+
 export async function importCatalog(side: Side) {
   if (!(hostedDevelopment() && allowedTarget())) throw new Error('Catalog imports require the hosted development service.');
   await db.shuttleCatalogRun.upsert({ where: { side }, create: { side }, update: {} });
@@ -36,7 +38,7 @@ async function importPages(side: Side, lease: string) {
       if (!owned.count) return;
       await tx.shuttleCatalogItem.deleteMany({ where: { side } });
       const rows = [...items].map(([key, listing]) => ({ side, key,
-        snapshot: { ...listing, importedAt: importedAt.toISOString(), version: Math.floor(+importedAt / 1000) } as unknown as Prisma.InputJsonValue }));
+        snapshot: { ...listing, snapshotSchema, importedAt: importedAt.toISOString(), version: Math.floor(+importedAt / 1000) } as unknown as Prisma.InputJsonValue }));
       for (let i = 0; i < rows.length; i += 500) await tx.shuttleCatalogItem.createMany({ data: rows.slice(i, i + 500) });
     }, { timeout: 30000 });
     console.log('[shuttle]', side, 'catalog imported', items.size);

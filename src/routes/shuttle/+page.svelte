@@ -75,18 +75,18 @@
         {#each stores as store}<a class:current={data.view === store.id} aria-current={data.view === store.id ? 'page' : undefined}
           href={link({ store: store.id, sort: data.sort === 'title' || store.id === 'all' ? data.sort : store.id, page: '', group: '' })}>{store.name}</a>{/each}
       </div>
-      <span class="summary">{data.matched} matched · {data.total} entries</span>
+      <span class="summary">{data.matched} matched · {data.reviewCount} need review · {data.total} entries</span>
     </div>
     <form method="GET" class="filters">
       <input type="hidden" name="mode" value={data.live ? 'live' : 'fixture'} />
       <input type="hidden" name="store" value={data.view} />
       <label class="search">Search listings<input class="input" name="q" placeholder="Title, SKU, ID or URL" value={data.query} /></label>
-      <label>Match<select class="input" name="status" value={data.match}><option value="all">Any match</option><option value="matched">Matched</option><option value="unmatched">Unmatched</option><option value="review">Needs review</option></select></label>
-      <label>State<select class="input" name="state" value={data.state}><option value="all">Any state</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="sold-out">Sold out</option></select></label>
+      <label>Match<select class="input" aria-label="Match" name="status" value={data.match}><option value="all">Any match</option><option value="matched">Matched</option><option value="unmatched">Unmatched</option><option value="review">Needs review</option></select></label>
+      <label>State<select class="input" aria-label="State" name="state" value={data.state}><option value="all">Any state</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="sold-out">Sold out</option></select></label>
       <label>{data.view === 'shopify' ? 'Collection' : data.view === 'etsy' ? 'Section' : 'Collection / section'}<select class="input" name="group" value={data.group}>
         <option value="">All groups</option>{#each data.groups as group}<option value={group}>{group}</option>{/each}
       </select></label>
-      <label>Sort by<select class="input" name="sort" value={data.sort}><option value="title">Title A–Z</option><option value="shopify">Shopify updated</option><option value="etsy">Etsy updated</option></select></label>
+      <label>Sort by<select class="input" aria-label="Sort by" name="sort" value={data.sort}><option value="title">Title A–Z</option><option value="shopify">Shopify updated</option><option value="etsy">Etsy updated</option></select></label>
       <div class="flags"><label><input type="checkbox" name="stock" value="1" checked={data.discrepancy} /> Stock discrepancies</label>
         <label><input type="checkbox" name="changed" value="1" checked={data.changed} /> Has differences</label>
         <button class="btn-outline">Filter</button><a href={link({ q: '', state: '', status: '', stock: '', changed: '', group: '', page: '' })}>Clear filters</a>
@@ -171,6 +171,7 @@
           <dl class="plan">
             <div><dt>Title</dt><dd>{data.proposedTransfer.fields.title}</dd></div><div><dt>Price</dt><dd>{displayValue(data.proposedTransfer.fields.price)}</dd></div>
             <div><dt>Starting quantity</dt><dd>0</dd></div><div><dt>Images</dt><dd>{data.proposedTransfer.fields.images.length} to add</dd></div>
+            <div><dt>Description</dt><dd>{data.proposedTransfer.fields.description}</dd></div><div><dt>Tags</dt><dd>{displayValue(data.proposedTransfer.fields.tags)}</dd></div>
             <div><dt>Shipping profile</dt><dd>{displayValue(data.proposedTransfer.fields.shippingProfile)}</dd></div>
             <div><dt>Dimensions and weight</dt><dd>{displayValue(data.proposedTransfer.fields.dimensions)} · {displayValue(data.proposedTransfer.fields.weight)}</dd></div>
           </dl>

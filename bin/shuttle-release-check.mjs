@@ -53,6 +53,14 @@ export async function checkRelease(db, revision) {
     if (!receipt.appliedAt || !receipt.readAt) throw new Error('Fixture receipt was incomplete');
     const grant = await db.shuttleEtsyConnection.findUnique({ where: { id: 'development' }, select: { connectedAt: true } });
     if (grant) {
+      const snapshots = await db.shuttleCatalogRun.findMany({ where: { importedAt: { not: null } } });
+      if (snapshots.length === 2) {
+        const report = await request('/shuttle?mode=live');
+        const statement = (await report.text()).match(/(\d+) matched · (\d+) need review · (\d+) entries/);
+        if (!report.ok || !statement) throw new Error('Signed-in live catalog did not load');
+        const counts = await db.shuttleCatalogItem.groupBy({ by: ['side'], _count: { key: true } });
+        console.log('Live catalog workspace', JSON.stringify({ counts, matches: Number(statement[1]), review: Number(statement[2]), entries: Number(statement[3]) }));
+      }
       try {
         let check = await db.shuttleEtsyCheck.findFirst({ where: { id: 'development', connectedAt: grant.connectedAt } });
         if (!check) {
