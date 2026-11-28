@@ -1,3 +1,4 @@
+import { env } from '$env/dynamic/private';
 import { runShopifySync } from './shopify/sync';
 import { runEtsySync } from './etsy/sync';
 import { runMetaSync } from './meta/sync';
@@ -16,6 +17,7 @@ function runAllSyncs(manual = false) {
 }
 
 export function startScheduler(): void {
+	if (env.DISABLE_SCHEDULER === 'true') return;
 	if (started) return;
 	started = true;
 
