@@ -5,6 +5,7 @@ import { createHmac, timingSafeEqual } from 'crypto';
 import { db } from '$lib/db';
 
 function verifyHmac(query: URLSearchParams): boolean {
+  if (!env.SHOPIFY_CLIENT_SECRET) return false;
   const hmac = query.get('hmac') ?? '';
   const params = new URLSearchParams();
 

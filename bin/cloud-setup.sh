@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-
 cd "$(dirname "$0")/.."
-
-node -e 'if (Number(process.versions.node.split(".")[0]) < 22) throw new Error("Node 22 or newer is required")'
-export DISABLE_SCHEDULER=true
-npm ci --include=dev
-npx prisma generate
-npm run check
-npm run build
+bash bin/shuttle-local.sh npm ci --include=dev --no-audit --no-fund
+bash bin/shuttle-local.sh npm exec -- prisma generate
+bash bin/shuttle-local.sh npm exec -- prisma db push --skip-generate
+bash bin/shuttle-local.sh npm run check
+bash bin/shuttle-local.sh npm run build

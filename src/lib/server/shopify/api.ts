@@ -270,6 +270,7 @@ export async function fetchOrderShippingLabelCost(
 }
 
 export function verifyWebhookSignature(body: string, signature: string): boolean {
+  if (!env.SHOPIFY_CLIENT_SECRET) return false;
   const hash = createHmac('sha256', env.SHOPIFY_CLIENT_SECRET)
     .update(body, 'utf8')
     .digest('base64');

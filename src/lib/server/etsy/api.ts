@@ -144,6 +144,7 @@ export async function exchangeCode(
 	codeVerifier: string,
 	redirectUri: string,
 ): Promise<{ access_token: string; refresh_token: string; expires_in: number }> {
+	if (!env.ETSY_KEYSTRING) throw new Error('Etsy is not configured');
 	const res = await fetch(TOKEN_URL, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -155,13 +156,14 @@ export async function exchangeCode(
 			code_verifier: codeVerifier,
 		}),
 	});
-	if (!res.ok) throw new Error(`Etsy token exchange failed: ${await res.text()}`);
+	if (!res.ok) throw new Error(`Etsy token exchange failed (HTTP ${res.status})`);
 	return res.json();
 }
 
 export async function refreshAccessToken(
 	refreshToken: string,
 ): Promise<{ access_token: string; refresh_token: string; expires_in: number }> {
+	if (!env.ETSY_KEYSTRING) throw new Error('Etsy is not configured');
 	const res = await fetch(TOKEN_URL, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -171,6 +173,6 @@ export async function refreshAccessToken(
 			refresh_token: refreshToken,
 		}),
 	});
-	if (!res.ok) throw new Error(`Etsy token refresh failed: ${await res.text()}`);
+	if (!res.ok) throw new Error(`Etsy token refresh failed (HTTP ${res.status})`);
 	return res.json();
 }

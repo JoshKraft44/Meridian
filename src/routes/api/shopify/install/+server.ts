@@ -16,6 +16,7 @@ const SCOPES = [
 export const GET: RequestHandler = async ({ url, cookies, locals }) => {
   if (!locals.user) error(401, 'Unauthorized');
 
+  if (!env.SHOPIFY_CLIENT_ID) error(503, 'Shopify is not configured');
   const shop = url.searchParams.get('shop') ?? env.SHOPIFY_SHOP;
   if (!shop) error(400, 'Missing shop parameter');
 
