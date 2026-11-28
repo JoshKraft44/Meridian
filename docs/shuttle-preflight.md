@@ -20,3 +20,13 @@ Verified November 28, 2026. The deployed application revision is `6d5cf0399b4bfe
 | Design | Original Shuttle screens and the update-menu reference are pending. Visual parity is unverified. |
 
 > Finish a deployed, usable development app with working fixture-based flows wherever live access is blocked. Clearly distinguish implemented, tested-live, simulated and blocked features. Don’t stop at a plan, and don’t enable live storefront writes or inventory automation without my approval.
+
+## Replacement workspace
+
+The November 28, 2026 Railway development release was `5e1397aba6c6cfe1f504f2e75d311590effecc44`, deployment `2d47fa02-1466-4844-8d8d-37ec061a4b9b`. Railway reported SUCCESS. The public health route returned the revision and persisted fixture receipt. The private release check used the same built application and verified signed-in live catalog access and a saved fixture update under TLS 1.3.
+
+- Live catalog imports completed for 837 Shopify products and 959 Etsy listings. The release workspace produced 1,172 rows representing 624 matches, 179 Shopify rows requiring review, and the remaining unmatched listings. The larger number of reference matches from the former app was not used as a target. Shopify delivery profile reads and legacy variant-ID mapping were confirmed. Four matched Shopify sale notices were recorded on the initial poll. Subsequent checks read the same six paid order lines without duplicating alerts.
+- Local Node 22 type checking and build passed, with the 16 existing warnings. Six tests passed. Chromium exercised the full listing table, empty filters, storefront state and date sorting, matching and unlinking, price changes in both directions, a selected update and replay, destination profile selection, a transfer with a persistent match, sale deduplication and read state, Meridian navigation, and mobile width.
+- The supplied Shuttle screenshots informed filtering, platform columns, row actions and grouped field selection. Meridian uses its own charcoal layout and styling.
+- Etsy authenticated catalog reads and refresh remain verified. The current development grant lacks `transactions_r`. Reconnect Etsy in the development app to grant receipt access, then use Check sales. The workspace stores in-app notices and no external delivery credentials are configured.
+- Storefront write execution was tested on fixtures. Live updates and transfers need an approved write path and a test-store rollout. Existing inventory automation and production deployment are outside this release.
