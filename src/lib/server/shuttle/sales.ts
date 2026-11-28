@@ -7,7 +7,7 @@ import { etsyReader, shopifyReader } from './sources';
 import { importCatalog, snapshotSchema } from './import';
 
 type Sale = {
-  id: string; side: Side; key: string; variant?: string;
+  id: string; side: Side; key: string; variant?: string; variantId?: string;
   title: string; quantity: number; stock: number | null; variantStock: number | null;
   bundle: boolean; occurredAt: Date;
 };
@@ -96,6 +96,7 @@ async function etsySales(since: Date): Promise<Sale[]> {
       for (const item of receipt.transactions ?? []) {
         if (!item.listing_id || !item.transaction_id) continue;
         sales.push({ id: String(item.transaction_id), side: 'ETSY', key: String(item.listing_id), title: item.title,
+          variantId: item.product_id ? String(item.product_id) : undefined,
           variant: item.variations?.map((v: { formatted_value: string }) => v.formatted_value).join(' · ') || undefined,
           quantity: item.quantity, occurredAt: new Date(receipt.create_timestamp * 1000), stock: null, variantStock: null,
           bundle: /\b(pair|bundle|set|packs?)\b/i.test(item.title) });
@@ -123,6 +124,7 @@ export async function pollSales(workspace: string, side: Side) {
     const sales = await (side === 'SHOPIFY' ? shopifySales(since) : etsySales(since));
     if (side === 'ETSY') {
       const keys = new Map<string, number | null>();
+      const inventory = new Map<string, Map<string, number>>();
       const { get } = await etsyReader();
       for (const row of (await liveWorkspaceView(workspace)).rows) {
         if (!row.target || !sales.some(sale => sale.key === row.target?.key)) continue;
@@ -130,8 +132,22 @@ export async function pollSales(workspace: string, side: Side) {
           const listing = await get('listings/' + row.target.key);
           keys.set(row.target.key, Number.isSafeInteger(listing.quantity) ? listing.quantity : null);
         } catch { keys.set(row.target.key, null); }
+        if (!sales.some(s => s.key === row.target?.key && s.variantId)) continue;
+        try {
+          const variants = await get('listings/' + row.target.key + '/inventory');
+          const stock = new Map<string, number>();
+          for (const product of variants.products ?? []) {
+            if (product.is_deleted) continue;
+            const offers = (product.offerings ?? []).filter((offer: { is_enabled: boolean; is_deleted: boolean }) => offer.is_enabled && !offer.is_deleted);
+            if (offers.length === 1 && Number.isSafeInteger(offers[0].quantity)) stock.set(String(product.product_id), offers[0].quantity);
+          }
+          inventory.set(row.target.key, stock);
+        } catch { /* The sale can still be recorded with unknown variant stock. */ }
       }
-      for (const sale of sales) sale.stock = keys.get(sale.key) ?? null;
+      for (const sale of sales) {
+        sale.stock = keys.get(sale.key) ?? null;
+        sale.variantStock = sale.variantId ? inventory.get(sale.key)?.get(sale.variantId) ?? null : null;
+      }
     }
     const count = await recordSales(workspace, sales.filter(s => Number.isFinite(+s.occurredAt)), true);
     await db.shuttleSalePoll.updateMany({ where: { id, lease }, data: {

@@ -181,7 +181,13 @@ export async function readNotice(workspace: string, id: string) {
   await db.shuttlePreview.updateMany({ where: { workspace, id, readAt: null, appliedAt: { not: null } }, data: { readAt: new Date() } });
 }
 
-export function createTransfer(workspace: string, side: Listing['side'], key: string, expectedVersion: number) {
+function transferProfile(listings: Listing[], requested: string) {
+  if (!requested) return undefined;
+  if (!listings.some(item => item.fields.shippingProfile === requested)) throw new FixtureError('Choose a profile from the destination catalog.');
+  return requested;
+}
+
+export function createTransfer(workspace: string, side: Listing['side'], key: string, expectedVersion: number, requestedProfile = '') {
   return edit(async tx => {
     if (workspace.startsWith('live/')) throw new FixtureError('Use the fixture catalog to run a transfer.');
     const { shopify, etsy, rows } = await catalog(tx, workspace);
@@ -191,7 +197,7 @@ export function createTransfer(workspace: string, side: Listing['side'], key: st
       throw new FixtureError('A match already exists. Use Update to change the destination.', 409);
     }
     if (source.version !== expectedVersion) throw new FixtureError('Source changed. Review the transfer again.', 409);
-    const plan = transferPlan(source);
+    const plan = transferPlan(source, transferProfile(side === 'SHOPIFY' ? etsy : shopify, requestedProfile));
     const id = createHash('sha256').update(JSON.stringify([workspace, side, key, source.version, plan])).digest('hex');
     return tx.shuttleTransfer.upsert({
       where: { id }, update: {}, create: { id, workspace, side, key, sourceVersion: source.version, changes: plan }
@@ -211,7 +217,8 @@ export function applyTransfer(workspace: string, id: string) {
     if (rows.some(r => r.target && (source.side === 'SHOPIFY' ? r.item.key === source.key : r.target.key === source.key))) {
       throw new FixtureError('The source is now matched. Review the listing.', 409);
     }
-    const plan = transferPlan(source);
+    const saved = transfer.changes as unknown as ReturnType<typeof transferPlan>;
+    const plan = transferPlan(source, transferProfile(transfer.side === 'SHOPIFY' ? etsy : shopify, saved.fields.shippingProfile ?? ''));
     if (!isDeepStrictEqual(plan, transfer.changes)) throw new FixtureError('Transfer mapping changed. Preview it again.', 409);
     if (plan.blockers.length) throw new FixtureError(plan.blockers.join(' '));
     const destination = source.side === 'SHOPIFY' ? 'ETSY' : 'SHOPIFY';

@@ -8,7 +8,7 @@ The importer reads Shopify and Etsy through the existing authorized development 
 
 Use **Diff** to compare in either direction or **Update** to select a destination. The update preview starts from the destination's current value and shows the proposed value. It supports changed-field selection, description review, visible shipping restrictions, and additive images when identity is clear. Existing destination images and variants are retained. Variant additions, deletions and structural changes require mapping and are review-only. The [field table](shuttle-fields.md) documents the rules.
 
-Use **Fixtures** for execution. The update transaction rechecks listing versions, match and field values, then changes the selected fields and persists one receipt. Transfers create a draft with zero starting stock, save the pair, and report any missing field requirements before creation. A retry returns the same draft or receipt. Live catalog actions prepare previews for review. Publishing to either storefront needs a separately approved write path and a test-store rollout.
+Use **Fixtures** for execution. The update transaction rechecks listing versions, match and field values, then changes the selected fields and persists one receipt. Transfers create a draft with zero starting stock, save the pair, and report any missing field requirements before creation. Choose a known destination shipping profile from the preview if a mapping is missing. A retry returns the same draft or receipt. Live catalog actions prepare previews for review. Publishing to either storefront needs a separately approved write path and a test-store rollout.
 
 ## Sales
 

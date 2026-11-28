@@ -34,11 +34,17 @@ function hasStockDiff(a: Listing, b: Listing) {
   return variantPairs(a, b).some(p => p.target && p.source.quantity !== null && p.target.quantity !== null && p.source.quantity !== p.target.quantity);
 }
 
+function hasDifferences(shopify: Listing, etsy: Listing) {
+  return Boolean(differences(shopify, etsy).length || differences(etsy, shopify).length ||
+    hasStockDiff(shopify, etsy) || variantPairs(shopify, etsy).some(({ source, target }) =>
+      target && source.price && target.price && (source.price.currency !== target.price.currency || source.price.cents !== target.price.cents)));
+}
+
 export const load: PageServerLoad = async event => {
   const name = workspace(event), live = isLive(event.url, name), scope = matchWorkspace(name, live);
   const params = event.url.searchParams;
   const fixtures = live ? null : await workspaceView(name);
-  const { etsy, rows } = fixtures ?? await liveWorkspaceView(name);
+  const { etsy, shopify, rows } = fixtures ?? await liveWorkspaceView(name);
   const paired = new Set(rows.flatMap(row => row.target ? [row.target.key] : []));
   const entries = [
     ...rows.map(row => ({ id: row.item.key, shopify: row.item, etsy: row.target, status: row.status, reason: row.reason, candidates: row.candidates })),
@@ -60,7 +66,7 @@ export const load: PageServerLoad = async event => {
       (!group || items.some(f => f.groups?.includes(group))) &&
       (!query || items.some(item => [item.key, item.fields.title, item.url ?? '', ...item.skus].some(v => v.toLowerCase().includes(query.toLowerCase())))) &&
       (!discrepancy || (row.shopify && row.etsy && hasStockDiff(row.shopify, row.etsy))) &&
-      (!changed || (row.shopify && row.etsy && (differences(row.shopify, row.etsy).length || differences(row.etsy, row.shopify).length)));
+      (!changed || (row.shopify && row.etsy && hasDifferences(row.shopify, row.etsy)));
   });
   filtered.sort((a, b) => {
     const side = sort === 'etsy' ? 'etsy' : sort === 'shopify' || sort === 'updated' ? 'shopify' : null;
@@ -90,14 +96,20 @@ export const load: PageServerLoad = async event => {
   ]);
   const lastCheck = grant ? await db.shuttleEtsyCheck.findFirst({ where: { id: 'development', connectedAt: grant.connectedAt } }) : null;
   const options = selected?.shopify ? etsy.filter(item => !paired.has(item.key) || item.key === selected.etsy?.key) : rows.filter(row => !row.target).map(row => row.item);
+  const destinationProfiles = [...new Map((direction === 'SHOPIFY_TO_ETSY' ? etsy : shopify).flatMap(listing => {
+    const id = listing.fields.shippingProfile;
+    return id ? [[id, listing.shippingNote?.split(' · ')[0] ?? id] as const] : [];
+  })).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  const requestedProfile = params.get('profile') ?? '';
+  const chosenProfile = destinationProfiles.some(([id]) => id === requestedProfile) ? requestedProfile : undefined;
   return {
-    entries: filtered.slice((page - 1) * pageSize, page * pageSize), matched: paired.size, reviewCount: entries.filter(r => r.status === 'review').length, total: entries.length, filtered: filtered.length,
+    destinationProfiles, chosenProfile, entries: filtered.slice((page - 1) * pageSize, page * pageSize), matched: paired.size, reviewCount: entries.filter(r => r.status === 'review').length, total: entries.length, filtered: filtered.length,
     selected, query, view, match, state, group, groups, sort, discrepancy, changed, page, pageCount, live, hosted, connected: !!grant,
     direction, source, target, diff, expected, pane: params.get('pane'), options: options.map(i => ({ key: i.key, title: i.fields.title })),
     lastCheck: lastCheck ? { checkedAt: lastCheck.checkedAt.toISOString(), report: lastCheck.report } : null,
     notices: fixtures?.notices ?? [], sales, imports, polls,
     variantPairs: source && target ? variantPairs(source, target) : [],
-    proposedTransfer: source && !target ? transferPlan(source) : null,
+    proposedTransfer: source && !target ? transferPlan(source, chosenProfile) : null,
     transfer: transfer ? { id: transfer.id, applied: !!transfer.appliedAt, key: transfer.resultKey } : null,
     preview: preview ? { id: preview.id, changes: preview.changes as unknown as Difference[], applied: Boolean(preview.appliedAt) } : null
   };
@@ -143,8 +155,8 @@ export const actions: Actions = {
   }),
   transfer: action(async (name, data, url) => {
     const side = listingSide(data), key = String(data.get('key'));
-    const preview = await createTransfer(matchWorkspace(name, isLive(url, name)), side, key, Number(data.get('version')));
-    location(url, { transfer: preview.id, pane: 'create' });
+    const preview = await createTransfer(matchWorkspace(name, isLive(url, name)), side, key, Number(data.get('version')), String(data.get('profile') ?? ''));
+    location(url, { transfer: preview.id, pane: 'create', profile: String(data.get('profile') ?? '') });
   }),
   create: action(async (name, data, url) => {
     const result = await applyTransfer(matchWorkspace(name, isLive(url, name)), String(data.get('id')));

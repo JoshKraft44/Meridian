@@ -26,7 +26,7 @@
   function params(extra: Record<string, string> = {}) {
     const values = { mode: data.live ? 'live' : 'fixture', store: data.view, status: data.match, state: data.state, sort: data.sort,
       q: data.query, group: data.group, stock: data.discrepancy ? '1' : '', changed: data.changed ? '1' : '',
-      page: String(data.page), item: '', pane: '', direction: data.direction, ...extra };
+      page: String(data.page), item: '', pane: '', profile: '', direction: data.direction, ...extra };
     return new URLSearchParams(Object.entries(values).filter(([, value]) => value));
   }
   function link(extra: Record<string, string> = {}, anchor = '') {
@@ -168,6 +168,15 @@
           {#if row.shopify && row.etsy}<form method="POST" action={action('unlink')}><input type="hidden" name="item" value={row.shopify.key} /><button class="btn-outline">Unlink match</button></form>{/if}
         {:else if data.pane === 'create' && data.source && data.proposedTransfer}
           <h3>New draft</h3>
+          {#if data.destinationProfiles.length && !data.transfer}
+            <form method="GET" class="manual">
+              {#each [...params({ item: row.id, pane: 'create' })] as [key,value]}<input type="hidden" name={key} {value} />{/each}
+              <label>Destination shipping profile<select name="profile" aria-label="Destination shipping profile" class="input" value={data.chosenProfile ?? ''}>
+                <option value="">Use mapped profile if available</option>
+                {#each data.destinationProfiles as [id, name]}<option value={id}>{name}</option>{/each}
+              </select></label><button class="btn-outline">Review shipping</button>
+            </form>
+          {/if}
           <dl class="plan">
             <div><dt>Title</dt><dd>{data.proposedTransfer.fields.title}</dd></div><div><dt>Price</dt><dd>{displayValue(data.proposedTransfer.fields.price)}</dd></div>
             <div><dt>Starting quantity</dt><dd>0</dd></div><div><dt>Images</dt><dd>{data.proposedTransfer.fields.images.length} to add</dd></div>
@@ -183,7 +192,7 @@
               <button class="btn-primary" disabled={!!data.proposedTransfer.blockers.length}>Create fixture draft and match</button>
             </form>
           {:else}<form method="POST" action={action('transfer')}>
-            <input type="hidden" name="side" value={data.source.side} /><input type="hidden" name="key" value={data.source.key} /><input type="hidden" name="version" value={data.source.version} />
+            <input type="hidden" name="side" value={data.source.side} /><input type="hidden" name="key" value={data.source.key} /><input type="hidden" name="version" value={data.source.version} /><input type="hidden" name="profile" value={data.chosenProfile ?? ''} />
             <button class="btn-primary" disabled={!!data.proposedTransfer.blockers.length}>Save transfer preview</button>
           </form>{/if}
         {:else if data.source && data.target}
@@ -249,7 +258,7 @@
         <div class="notice"><div><strong>{sale.title}</strong><small>{names[sale.side]} sale · {sale.quantity} {sale.quantity === 1 ? 'unit' : 'units'}{sale.variant ? ' · ' + sale.variant : ''} · {time(sale.occurredAt)}</small>
           <p>{sale.stock === null ? 'Available stock unknown.' : sale.stock <= 0 ? 'Source listing is at zero or below. Review the counterpart before accepting another sale.' : `Source listing still has ${sale.stock} available.`}
             {#if sale.variantStock !== null}Variant availability: {sale.variantStock}.{/if} {#if sale.bundle}Check pack contents and component stock separately.{/if}</p>
-          <small>{sale.side === 'SHOPIFY' ? 'Etsy' : 'Shopify'} counterpart · {sale.targetKey}</small></div>
+          <small>{sale.side === 'SHOPIFY' ? 'Etsy' : 'Shopify'} counterpart · {sale.targetKey} · Stock checked {time(sale.observedAt)}</small></div>
           {#if sale.readAt}<small>Read</small>{:else}<form method="POST" action={action('readSale')}><input type="hidden" name="id" value={sale.id} /><button class="btn-outline">Mark sale read</button></form>{/if}
         </div>
       {/each}

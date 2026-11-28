@@ -95,7 +95,7 @@ export function matchCatalog(shopify: Listing[], etsy: Listing[], manual: Manual
   });
 }
 
-export type ImageComparison = { equivalent: boolean; additions: Photo[]; destinationOnly: Photo[]; uncertain: boolean };
+export type ImageComparison = { equivalent: boolean; additions: Photo[]; destinationOnly: Photo[]; uncertain: boolean; reordered: boolean };
 export function compareImages(source: Listing, target: Listing): ImageComparison {
   const photos = (listing: Listing) => listing.photos ?? listing.fields.images.map(id => ({ id } as Photo));
   const left = photos(source), right = photos(target);
@@ -104,7 +104,8 @@ export function compareImages(source: Listing, target: Listing): ImageComparison
   const destinationOnly = right.filter(b => !left.some(a => matches(a, b)));
   const uncertain = source.photosComplete === false || target.photosComplete === false ||
     (additions.length > 0 && destinationOnly.some(p => !p.etsyId)) || (destinationOnly.length > 0 && additions.some(p => !p.etsyId));
-  return { equivalent: !additions.length && !destinationOnly.length && !uncertain, additions, destinationOnly, uncertain };
+  const reordered = !additions.length && !destinationOnly.length && left.length === right.length && left.some((photo, i) => !matches(photo, right[i]));
+  return { equivalent: !additions.length && !destinationOnly.length && !uncertain && !reordered, additions, destinationOnly, uncertain, reordered };
 }
 
 export function variantPairs(source: Listing, target: Listing) {
@@ -207,6 +208,7 @@ export function differences(source: Listing, target: Listing): Difference[] {
         if (images.equivalent) continue;
         after = [...target.fields.images, ...images.additions.map(p => p.id)];
         if (images.uncertain) reason = 'Some images lack a shared identity. Review them before adding.';
+        else if (images.reordered) reason = 'Image order differs. Review the destination cover photo.';
         else if (!images.additions.length) reason = 'Destination-only images are retained.';
         break;
       }
@@ -235,7 +237,7 @@ export function displayValue(value: Fields[FieldKey]): string {
   return `${value.length} × ${value.width} × ${value.height} ${value.unit}`;
 }
 
-export function transferPlan(source: Listing) {
+export function transferPlan(source: Listing, destinationProfile?: string) {
   const { title, description, price, tags, weight, dimensions, shippingProfile } = source.fields;
   const plain = plainDescription(description);
   const destination = source.side === 'SHOPIFY' ? 'ETSY' : 'SHOPIFY';
@@ -245,8 +247,9 @@ export function transferPlan(source: Listing) {
   if (!plain) blockers.push('Provide a plain-text destination description.');
   if (!price || price.currency !== 'CAD' || source.variantCount !== 1) blockers.push('A single variant with a CAD price is required.');
   if (destination === 'ETSY' && (tags.length > 13 || tags.some(t => [...t].length > 20))) blockers.push('Reduce tags to Etsy’s limits.');
-  const profile = shippingProfile ? profiles[shippingProfile] ?? null : null;
+  const profile = destinationProfile || (shippingProfile ? profiles[shippingProfile] ?? null : null);
   if (!profile) blockers.push('Select a destination shipping profile before transferring.');
+  if (destination === 'ETSY' && source.importedAt) review.push('Etsy also needs a taxonomy, who made the item, when it was made, and the physical listing’s processing and return settings.');
   if (source.fields.images.length) review.push('Review image rights and media mapping before live transfer.');
   if (dimensions) review.push('Dimensions are copied as data. Carrier-calculated shipping needs separate configuration.');
   const fields: Fields = {
