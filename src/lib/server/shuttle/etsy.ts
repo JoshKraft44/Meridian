@@ -7,18 +7,22 @@ import { FixtureError } from './workspace';
 
 type EtsyListing = { listing_id: number; last_modified_timestamp?: number; updated_timestamp?: number; item_length?: number | null;
   item_width?: number | null; item_height?: number | null; item_dimensions_unit?: string; item_weight?: number | null; item_weight_unit?: string };
-export async function verifyDevelopmentEtsy() {
+export async function developmentEtsySession(force = false) {
   if (!hostedDevelopment() || !allowedTarget()) throw new FixtureError('Etsy consent belongs to the hosted development service.');
-  const session = await db.$transaction(async tx => {
+  return db.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(177342001)`;
     const row = await tx.shuttleEtsyConnection.findUnique({ where: { id: 'development' } });
     if (!row) throw new FixtureError('Connect Etsy in development before testing seller reads.');
+    if (!force && row.expiresAt.getTime() > Date.now() + 60000) return row;
     const next = await refreshAccessToken(row.refreshToken);
     if (!next.access_token || !next.refresh_token || !(next.expires_in > 0)) throw new FixtureError('Etsy returned an incomplete token response.');
     return tx.shuttleEtsyConnection.update({ where: { id: 'development' }, data: {
       accessToken: next.access_token, refreshToken: next.refresh_token, expiresAt: new Date(Date.now() + next.expires_in * 1000)
     } });
   }, { timeout: 25000 });
+}
+export async function verifyDevelopmentEtsy() {
+  const session = await developmentEtsySession(true);
   const result: string[] = ['Development token refreshed and saved.'];
   async function read(path: string, label: string) {
     const response = await etsyRead('https://openapi.etsy.com/v3/application/' + path, {

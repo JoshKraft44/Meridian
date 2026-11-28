@@ -15,7 +15,7 @@ export async function checkRelease(db, revision) {
   const password = randomBytes(32).toString('hex');
   // The private smoke process gets its own credentials and signing key.
   const child = fork('build/index.js', [], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'], env: {
-    ...process.env, HOST: '127.0.0.1', PORT: String(port), ORIGIN: base, ADMIN_USERNAME: workspace,
+    ...process.env, SHUTTLE_RELEASE_CHECK: 'true', HOST: '127.0.0.1', PORT: String(port), ORIGIN: base, ADMIN_USERNAME: workspace,
     ADMIN_PASSWORD_HASH: bcrypt.hashSync(password, 10), SESSION_SECRET: randomBytes(32).toString('hex')
   } });
   let cookie = '';

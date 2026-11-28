@@ -10,7 +10,7 @@ export const GET: RequestHandler = async ({ cookies, locals }) => {
 	if (!locals.user) error(401, 'Unauthorized');
 
 	if (!env.ETSY_KEYSTRING || (shuttleRequested() && !(hostedDevelopment() && allowedTarget()))) error(503, 'Etsy consent is available on the configured hosted service.');
-	const scopes = shuttleRequested() ? 'listings_r shops_r profile_r' : SCOPES;
+	const scopes = shuttleRequested() ? 'listings_r shops_r profile_r transactions_r' : SCOPES;
 	const codeVerifier = randomBytes(32).toString('base64url');
 	const codeChallenge = createHash('sha256').update(codeVerifier).digest('base64url');
 	const state = randomBytes(16).toString('hex');
