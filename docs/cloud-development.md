@@ -31,7 +31,7 @@ Push the reviewed milestone to the development branch. Use an environment-scoped
 NODE_USE_ENV_PROXY=1 node bin/deploy-shuttle.mjs
 ```
 
-The script excludes the production `.railway/railway.ts` and places `deploy/shuttle/railway.json` at the root of the temporary upload. The Railway pre-deploy applies only the additive Shuttle tables in the existing development database. It starts a private copy of the built app with temporary local credentials and tests sign-in, a selective preview, fixture apply and a persistent notification. The public development app reads that receipt from its own process at `/api/shuttle/health` and returns the exact revision. Watch the deployment through SUCCESS and verify that revision over HTTPS.
+The script excludes the production `.railway/railway.ts`, sets the pre-deploy command and readiness path on the verified development service through Railway’s API, then reads those settings back before upload. The Railway pre-deploy applies only the additive Shuttle tables in the existing development database. It starts a private copy of the built app with temporary local credentials and tests sign-in, a selective preview, fixture apply and a persistent notification. The public development app reads that receipt from its own process at `/api/shuttle/health` and returns the exact revision. Watch the deployment through SUCCESS and verify that revision over HTTPS.
 
 The legacy Meridian migrations lack a complete initial baseline. The development service already has that baseline. Never reset the service database or use forced schema reconciliation.
 
