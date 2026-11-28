@@ -1,0 +1,47 @@
+I want you to build and finish a replacement for Shuttle specifically for Antler Addiction, within a separate tab in the existing Meridian app. Use the environment and infrastructure already prepared. Inspect the current branch and continue existing work rather than rebuilding it. Don’t spend more time expanding setup unless an actual feature is blocked.
+
+Mirror the design of the Shuttle Shopify app and the supplied screenshots as closely as appropriate, while retaining Meridian’s overall styling and deviating where necessary for the scope below.
+
+LISTINGS AND MATCHING
+
+Re-match the existing catalog using available evidence, including existing Shuttle IDs, Etsy image IDs and SKUs. Validate the matches rather than assuming they are all straightforward. Auto-match clear, unique matches; flag conflicting or ambiguous matches for review and allow manual linking/unlinking. When this app transfers a new listing to the other storefront, save the resulting match automatically.
+
+The default view should be All Listings, with each matched Shopify/Etsy pair represented by one entry, alongside unmatched listings. Instead of separate “Shopify → Etsy” and “Etsy → Shopify” sections, provide All / Shopify / Etsy filters. Selecting a storefront makes filters and sorting use that storefront’s attributes, while keeping its matching listing visible.
+
+Include search and useful filters for matched/unmatched listings, active/inactive/sold-out status, stock discrepancies and listings with differences. Show stock counts and statuses separately for each storefront, including variant-level differences where relevant. Make the selected storefront and filter meaning clear.
+
+DATES AND DIFFERENCES
+
+Show the actual last-updated date for each storefront, separately from creation, transfer and last-sync dates. Allow sorting by either storefront’s updated date. If a timestamp is unavailable, show that honestly.
+
+Include a clearly accessible Diff button on each listing entry. The viewer should support both Etsy → Shopify and Shopify → Etsy directions and clearly identify the source and destination. It should make differences in price, descriptions, images, tags, variations, inventory and supported shipping details easy to understand. For example, adding five images on Etsy should make it clear that Shopify is missing those images.
+
+Normalize equivalent values to avoid misleading differences, but preserve meaningful changes. Compare images using available identity/mapping information rather than assuming different image URLs mean different images.
+
+TRANSFERS AND UPDATES
+
+Provide Create in Shopify / Create in Etsy for unmatched listings and Update in Shopify / Update in Etsy for matched listings.
+
+The update menu should resemble the attached reference and use the same comparison logic as the Diff viewer. Show current destination → proposed destination values, such as 69 → 54, and let me select individual fields. Offer a “select changed fields” option. Descriptions should have an expandable text diff. Default the comparison direction to the update destination I selected, with a toggle to reverse it.
+
+Only write the fields selected. Clearly distinguish adding, replacing and removing images or variants, and don’t silently delete destination content. Recheck for changes before applying an update so an old preview doesn’t overwrite newer edits. Show partial failures accurately and make retries safe without creating duplicate listings or images.
+
+SHIPPING AND FIELD COMPATIBILITY
+
+Investigate how the current listings represent shipping profiles, dimensions, weight, units, tags and variations on both platforms. Carry these over as accurately as the APIs allow. Preserve information in suitable supported fields or metafields where appropriate, but don’t imply that storing dimensions automatically configures carrier-calculated shipping. Surface unsupported fields, missing destination profiles or required manual choices before transfer; don’t silently drop or invent values.
+
+SALE NOTIFICATIONS
+
+When a matched listing sells—for example, an individual antler on Shopify—notify me that its Etsy counterpart may need to be deactivated or marked sold out. Distinguish a sale from the listing actually reaching zero available stock, and account for quantities, variants and pairs/bundles. Avoid duplicate notifications.
+
+Use a reliable supported mechanism for detecting changes. Implement persistent in-app notifications, and use an existing configured external notification channel if available. If external delivery needs my input, finish the in-app flow and identify the exact remaining requirement. Don’t automatically change the other storefront’s inventory or status without my approval.
+
+FINISH THE IMPLEMENTATION
+
+Work autonomously through the backend, database, UI and testing. Reuse Meridian’s existing architecture, authentication and integrations; keep the code direct and avoid unnecessary infrastructure. Make reasonable reversible decisions without repeatedly asking me. If one integration is blocked, continue the rest using realistic fixtures and clearly separate fixture results from live verification.
+
+Build functional transfer/update actions with previews and safeguards. Do not execute live storefront writes, enable automatic inventory changes, replace Shuttle’s current automation or deploy to production without my approval. Deploy and verify the completed app in the prepared Railway development environment.
+
+Before finishing, run the appropriate checks and test the actual UI in a browser, including matching, filters, sorting, both diff directions, selective updates, notifications, empty/error states and retry behavior. Test writes with fixtures or a suitable test store, and verify authorized live reads where available.
+
+Commit and push logical milestones to the existing development branch. Don’t stop at a plan, mockup or passing build. Aim to leave a usable, substantially finished development app. At the end, give me the development URL, what works, what was actually tested, and any specific remaining blockers or approvals.
