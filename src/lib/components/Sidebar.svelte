@@ -2,6 +2,8 @@
   import { page } from '$app/stores';
   import { enhance } from '$app/forms';
 
+  let { showShuttle = false }: { showShuttle?: boolean } = $props();
+
   const nav = [
     { label: 'Dashboard', href: '/', icon: 'grid' },
     { label: 'Orders', href: '/orders', icon: 'list' },
@@ -10,6 +12,8 @@
     { label: 'Marketing', href: '/marketing', icon: 'megaphone' },
     { label: 'Settings', href: '/settings', icon: 'settings' }
   ];
+
+  const shuttleNav = [nav[0], { label: 'Shuttle', href: '/shuttle', icon: 'box' }];
 
   function isActive(href: string): boolean {
     if (href === '/') return $page.url.pathname === '/';
@@ -24,7 +28,7 @@
   </div>
 
   <nav class="flex-1 px-3 py-4 space-y-0.5">
-    {#each nav as item}
+    {#each (showShuttle ? shuttleNav : nav) as item}
       <a
         href={item.href}
         class="flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-all duration-150 group

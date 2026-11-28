@@ -1,5 +1,6 @@
 import type { LayoutServerLoad } from './$types';
 import { redirect } from '@sveltejs/kit';
+import { allowedTarget } from '$lib/server/shuttle/target.mjs';
 import { db } from '$lib/db';
 
 export const load: LayoutServerLoad = async ({ locals }) => {
@@ -13,6 +14,7 @@ export const load: LayoutServerLoad = async ({ locals }) => {
 
   return {
     user: locals.user,
-    accentColor: settings.accentColor
+    accentColor: settings.accentColor,
+    showShuttle: allowedTarget()
   };
 };

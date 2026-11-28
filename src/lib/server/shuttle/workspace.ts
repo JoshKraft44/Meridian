@@ -39,11 +39,13 @@ async function catalog(tx: Connection, workspace: string) {
       const fields = record.fields as unknown as Fields & { _transfer?: Partial<Listing> };
       const template = original.get(record.side + '/' + record.key);
       const changes = fields._transfer;
+      const variants = template?.variants?.map(v => template.variantCount === 1
+        ? { ...v, price: fields.price ?? null, quantity: fields.inventory, weight: fields.weight } : v);
       const photos = fields.images.map(id => template?.photos?.find(p => p.id === id) ??
         fixtures.flatMap(f => f.photos ?? []).find(p => p.id === id) ?? { id });
       return {
         skus: [], etsyImageIds: [], mappedDimensions: true, variantCount: 1, ...template, ...changes,
-        key: record.key, side: record.side, photos, fields: { ...template?.fields, ...fields },
+        key: record.key, side: record.side, photos, variants, fields: { ...template?.fields, ...fields },
         updatedAt: record.updatedAt.toISOString(), version: record.version
       };
     });

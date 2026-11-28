@@ -1,10 +1,13 @@
 import { error, fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
 import { db } from '$lib/db';
-import { differences, type Direction, type Difference } from '$lib/shuttle/catalog';
+import { differences, transferPlan, variantPairs, type Direction, type Difference, type Listing, type Side } from '$lib/shuttle/catalog';
 import { allowedTarget, hostedDevelopment } from '$lib/server/shuttle/target.mjs';
-import { applyPreview, confirmPair, createPreview, FixtureError, readNotice, workspaceView } from '$lib/server/shuttle/workspace';
+import { applyPreview, applyTransfer, confirmPair, createPreview, createTransfer, FixtureError, liveWorkspaceView,
+  matchWorkspace, readNotice, unlinkPair, workspaceView } from '$lib/server/shuttle/workspace';
 import { verifyDevelopmentEtsy } from '$lib/server/shuttle/etsy';
+import { importCatalog } from '$lib/server/shuttle/import';
+import { pollSales, sampleSale } from '$lib/server/shuttle/sales';
 
 function workspace(event: RequestEvent) {
   if (!allowedTarget()) error(404);
@@ -12,31 +15,91 @@ function workspace(event: RequestEvent) {
   return event.locals.user.username;
 }
 
+function isLive(url: URL, name: string) {
+  return hostedDevelopment() && url.searchParams.get('mode') !== 'fixture' && !name.startsWith('release-smoke-');
+}
+function listingSide(form: FormData): Side {
+  const side = form.get('side');
+  if (side !== 'SHOPIFY' && side !== 'ETSY') throw new FixtureError('Choose a storefront.');
+  return side;
+}
+function stockState(item: Listing) {
+  if (item.state === 'sold_out' || (item.state === 'active' && item.fields.inventory !== null && item.fields.inventory <= 0)) return 'sold-out';
+  return item.state === 'active' ? 'active' : item.state ? 'inactive' : 'unknown';
+}
+const dateValue = (item?: Listing | null) => item?.updatedAt ? Date.parse(item.updatedAt) : -Infinity;
+function hasStockDiff(a: Listing, b: Listing) {
+  if (a.fields.inventory !== null && b.fields.inventory !== null && a.fields.inventory !== b.fields.inventory) return true;
+  return variantPairs(a, b).some(p => p.target && p.source.quantity !== null && p.target.quantity !== null && p.source.quantity !== p.target.quantity);
+}
+
 export const load: PageServerLoad = async event => {
-  const name = workspace(event);
-  const { etsy, rows, notices } = await workspaceView(name);
+  const name = workspace(event), live = isLive(event.url, name), scope = matchWorkspace(name, live);
   const params = event.url.searchParams;
-  const query = (params.get('q') ?? '').trim().toLowerCase();
-  const status = params.get('status') ?? 'all';
-  const sort = params.get('sort') ?? 'title';
-  const filtered = rows.filter(r => (status === 'all' || r.status === status) &&
-    [r.item.key, r.item.fields.title, r.target?.fields.title ?? '', ...r.item.skus, r.item.etsyId ?? ''].some(value => value.toLowerCase().includes(query)));
-  filtered.sort((a, b) => sort === 'updated' ? b.item.updatedAt.localeCompare(a.item.updatedAt) || a.item.key.localeCompare(b.item.key)
-    : a.item.fields.title.localeCompare(b.item.fields.title));
-  const selected = filtered.find(r => r.item.key === params.get('item')) ?? filtered[0] ?? null;
+  const fixtures = live ? null : await workspaceView(name);
+  const { etsy, rows } = fixtures ?? await liveWorkspaceView(name);
+  const paired = new Set(rows.flatMap(row => row.target ? [row.target.key] : []));
+  const entries = [
+    ...rows.map(row => ({ id: row.item.key, shopify: row.item, etsy: row.target, status: row.status, reason: row.reason, candidates: row.candidates })),
+    ...etsy.filter(item => !paired.has(item.key)).map(item => ({ id: 'etsy-' + item.key, shopify: null, etsy: item, status: 'unmatched' as const,
+      reason: 'No confirmed Shopify match', candidates: rows.filter(r => r.candidates.includes(item.key)).map(r => r.item.key) }))
+  ];
+  const query = (params.get('q') ?? '').trim().slice(0, 160);
+  const view = params.get('store') ?? 'all', match = params.get('status') ?? 'all', state = params.get('state') ?? 'all';
+  const sort = params.get('sort') ?? 'title', group = params.get('group') ?? '';
+  const discrepancy = params.get('stock') === '1', changed = params.get('changed') === '1';
+  const applicable = (row: typeof entries[number]) => (view === 'etsy' ? [row.etsy] : view === 'shopify' ? [row.shopify] : [row.shopify, row.etsy])
+    .filter((f): f is Listing => f !== null);
+  const title = (row: typeof entries[number]) => applicable(row)[0]?.fields.title ?? '';
+  const groups = [...new Set(entries.flatMap(r => applicable(r).flatMap(f => f.groups ?? [])))].sort();
+  const filtered = entries.filter(row => {
+    const items = applicable(row);
+    return items.length && (match === 'all' || row.status === match) &&
+      (state === 'all' || items.some(item => stockState(item) === state)) &&
+      (!group || items.some(f => f.groups?.includes(group))) &&
+      (!query || items.some(item => [item.key, item.fields.title, item.url ?? '', ...item.skus].some(v => v.toLowerCase().includes(query.toLowerCase())))) &&
+      (!discrepancy || (row.shopify && row.etsy && hasStockDiff(row.shopify, row.etsy))) &&
+      (!changed || (row.shopify && row.etsy && (differences(row.shopify, row.etsy).length || differences(row.etsy, row.shopify).length)));
+  });
+  filtered.sort((a, b) => {
+    const side = sort === 'etsy' ? 'etsy' : sort === 'shopify' || sort === 'updated' ? 'shopify' : null;
+    if (side && dateValue(a[side]) !== dateValue(b[side])) return dateValue(a[side]) > dateValue(b[side]) ? -1 : 1;
+    return title(a).localeCompare(title(b)) || a.id.localeCompare(b.id);
+  });
+  const pageSize = 35, pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const page = Math.min(pageCount, Math.max(1, Math.floor(Number(params.get('page')) || 1)));
+  const selected = entries.find(row => row.id === params.get('item')) ?? null;
   const direction: Direction = params.get('direction') === 'ETSY_TO_SHOPIFY' ? 'ETSY_TO_SHOPIFY' : 'SHOPIFY_TO_ETSY';
-  const diff = !selected?.target ? [] : direction === 'SHOPIFY_TO_ETSY' ? differences(selected.item, selected.target) : differences(selected.target, selected.item);
+  const source = direction === 'SHOPIFY_TO_ETSY' ? selected?.shopify : selected?.etsy;
+  const target = direction === 'SHOPIFY_TO_ETSY' ? selected?.etsy : selected?.shopify;
+  const diff = source && target ? differences(source, target) : [];
+  const expected = source && target ? [source.key, source.version, target.key, target.version].join('/') : '';
   const id = params.get('preview');
-  const preview = id && selected?.target ? await db.shuttlePreview.findFirst({
-    where: { id, workspace: name, shopifyKey: selected.item.key, etsyKey: selected.target.key, direction }
+  const preview = id && selected?.shopify && selected.etsy ? await db.shuttlePreview.findFirst({
+    where: { id, workspace: scope, shopifyKey: selected.shopify.key, etsyKey: selected.etsy.key, direction }
   }) : null;
+  const transferId = params.get('transfer');
+  const transfer = !live && source && transferId ? await db.shuttleTransfer.findFirst({ where: { id: transferId, workspace: scope, key: source.key, side: source.side } }) : null;
   const hosted = hostedDevelopment();
-  const grant = hosted ? await db.shuttleEtsyConnection.findUnique({ where: { id: 'development' }, select: { connectedAt: true } }) : null;
+  const [grant, sales, imports, polls] = await Promise.all([
+    hosted ? db.shuttleEtsyConnection.findUnique({ where: { id: 'development' }, select: { connectedAt: true } }) : null,
+    db.shuttleSale.findMany({ where: { workspace: name, ...(live ? { NOT: { id: { contains: '/sample-' } } } : { id: { contains: '/sample-' } }) }, orderBy: { occurredAt: 'desc' }, take: 75 }),
+    hosted ? db.shuttleCatalogRun.findMany() : [],
+    hosted ? db.shuttleSalePoll.findMany() : []
+  ]);
   const lastCheck = grant ? await db.shuttleEtsyCheck.findFirst({ where: { id: 'development', connectedAt: grant.connectedAt } }) : null;
-  const connected = Boolean(grant);
-  return { filtered, total: rows.length, selected, diff, direction, query, status, sort, notices, hosted, connected, lastCheck: lastCheck ? { checkedAt: lastCheck.checkedAt.toISOString(), report: lastCheck.report } : null,
-    options: etsy.map(e => ({ key: e.key, title: e.fields.title, available: !rows.some(r => r.target?.key === e.key && r.item.key !== selected?.item.key) })),
-    preview: preview ? { id: preview.id, changes: preview.changes as unknown as Difference[], applied: Boolean(preview.appliedAt) } : null };
+  const options = selected?.shopify ? etsy.filter(item => !paired.has(item.key) || item.key === selected.etsy?.key) : rows.filter(row => !row.target).map(row => row.item);
+  return {
+    entries: filtered.slice((page - 1) * pageSize, page * pageSize), matched: paired.size, total: entries.length, filtered: filtered.length,
+    selected, query, view, match, state, group, groups, sort, discrepancy, changed, page, pageCount, live, hosted, connected: !!grant,
+    direction, source, target, diff, expected, pane: params.get('pane'), options: options.map(i => ({ key: i.key, title: i.fields.title })),
+    lastCheck: lastCheck ? { checkedAt: lastCheck.checkedAt.toISOString(), report: lastCheck.report } : null,
+    notices: fixtures?.notices ?? [], sales, imports, polls,
+    variantPairs: source && target ? variantPairs(source, target) : [],
+    proposedTransfer: source && !target ? transferPlan(source) : null,
+    transfer: transfer ? { id: transfer.id, applied: !!transfer.appliedAt, key: transfer.resultKey } : null,
+    preview: preview ? { id: preview.id, changes: preview.changes as unknown as Difference[], applied: Boolean(preview.appliedAt) } : null
+  };
 };
 
 function action(fn: (name: string, data: FormData, url: URL) => Promise<void | { report: string[] }>) {
@@ -50,32 +113,62 @@ function action(fn: (name: string, data: FormData, url: URL) => Promise<void | {
     }
   };
 }
-
-function location(url: URL, updates: Record<string, string>, section: string) {
+function location(url: URL, updates: Record<string, string>, section = '') {
   const params = new URLSearchParams(url.searchParams);
-  for (const key of [...params.keys()]) if (key.startsWith('/') || key === 'preview') params.delete(key);
-  for (const [key, value] of Object.entries(updates)) params.set(key, value);
-  redirect(303, '/shuttle?' + params + '#' + section);
+  for (const key of [...params.keys()]) if (key.startsWith('/') || ['preview', 'transfer'].includes(key)) params.delete(key);
+  for (const [key, value] of Object.entries(updates)) value ? params.set(key, value) : params.delete(key);
+  redirect(303, '/shuttle?' + params + (section ? '#' + section : ''));
 }
 
 export const actions: Actions = {
   pair: action(async (name, data, url) => {
     const item = String(data.get('item'));
-    await confirmPair(name, item, String(data.get('etsy')));
-    location(url, { item, status: 'all' }, 'comparison');
+    await confirmPair(matchWorkspace(name, isLive(url, name)), item, String(data.get('etsy')));
+    location(url, { item, status: 'all', pane: '' });
+  }),
+  unlink: action(async (name, data, url) => {
+    await unlinkPair(matchWorkspace(name, isLive(url, name)), String(data.get('item')));
+    location(url, { status: 'all', pane: '', item: '' });
   }),
   preview: action(async (name, data, url) => {
     const item = String(data.get('item')), direction = String(data.get('direction')) as Direction;
-    const preview = await createPreview(name, item, direction, data.getAll('fields').map(String));
-    location(url, { item, direction, preview: preview.id }, 'preview');
+    const preview = await createPreview(matchWorkspace(name, isLive(url, name)), item, direction, data.getAll('fields').map(String), String(data.get('expected') ?? ''));
+    location(url, { item, direction, preview: preview.id, pane: 'update' });
   }),
   apply: action(async (name, data, url) => {
     const id = String(data.get('id'));
-    await applyPreview(name, id);
-    location(url, { preview: id, item: String(data.get('item')), direction: String(data.get('direction')) }, 'notifications');
+    await applyPreview(matchWorkspace(name, isLive(url, name)), id);
+    location(url, { preview: id, pane: '', item: '', direction: '' }, 'notifications');
+  }),
+  transfer: action(async (name, data, url) => {
+    const side = listingSide(data), key = String(data.get('key'));
+    const preview = await createTransfer(matchWorkspace(name, isLive(url, name)), side, key, Number(data.get('version')));
+    location(url, { transfer: preview.id, pane: 'create' });
+  }),
+  create: action(async (name, data, url) => {
+    const result = await applyTransfer(matchWorkspace(name, isLive(url, name)), String(data.get('id')));
+    const item = listingSide(data) === 'ETSY' ? result : String(data.get('key'));
+    location(url, { item, pane: 'details', status: '', state: '', q: '' });
   }),
   read: action(async (name, data, url) => {
     await readNotice(name, String(data.get('id')));
+    location(url, {}, 'notifications');
+  }),
+  readSale: action(async (name, data, url) => {
+    await db.shuttleSale.updateMany({ where: { workspace: name, id: String(data.get('id')), readAt: null }, data: { readAt: new Date() } });
+    location(url, {}, 'notifications');
+  }),
+  sampleSale: action(async (name, _, url) => {
+    await sampleSale(matchWorkspace(name, isLive(url, name)));
+    location(url, {}, 'notifications');
+  }),
+  importCatalog: action(async (_, data, url) => {
+    if (!hostedDevelopment()) throw new FixtureError('Live catalog reads run in hosted development.');
+    await importCatalog(listingSide(data));
+    location(url, {}, 'connections');
+  }),
+  pollSales: action(async (name, data, url) => {
+    await pollSales(name, listingSide(data));
     location(url, {}, 'notifications');
   }),
   verifyEtsy: action(async () => {

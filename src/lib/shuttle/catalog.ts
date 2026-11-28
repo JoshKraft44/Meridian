@@ -111,6 +111,14 @@ export type Difference = { key: FieldKey; label: string; before: Fields[FieldKey
 const inGrams = { g: 1, kg: 1000, oz: 28.349523125, lb: 453.59237 };
 const round = (value: number) => Math.round(value * 10000) / 10000;
 const inCm = (d: Size) => [d.length, d.width, d.height].map(v => v * (d.unit === 'in' ? 2.54 : 1));
+export function plainDescription(value: string) {
+  const text = value.trim().replace(/\r\n/g, '\n')
+    .replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>\s*<p>/gi, '\n\n')
+    .replace(/^<p>|<\/p>$/gi, '').replace(/&(amp|quot|apos|lt|gt|nbsp|#39);/gi, entity =>
+      ({ '&amp;': '&', '&quot;': '"', '&apos;': "'", '&lt;': '<', '&gt;': '>', '&nbsp;': ' ', '&#39;': "'" })[entity.toLowerCase()] ?? entity);
+  return /<[^>]+>|&(?:#\w+|[a-z]+);/i.test(text) ? null : text.trim();
+}
+
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const profiles: Record<string, string> = { 'shopify-standard': 'etsy-standard', 'etsy-standard': 'shopify-standard' };
 
@@ -163,10 +171,13 @@ export function differences(source: Listing, target: Listing): Difference[] {
         if (!a || !b || a.currency !== b.currency || source.variantCount !== 1 || target.variantCount !== 1) reason = 'Price requires the same currency and one mapped variant.';
         break;
       }
-      case 'description':
-        if (source.fields.description.replace(/\r\n/g, '\n').trim() === target.fields.description.replace(/\r\n/g, '\n').trim()) continue;
-        if (/<[^>]+>|&(?:#\w+|[a-z]+);/i.test(source.fields.description + target.fields.description)) reason = 'Rich text needs manual review before replacing or converting it.';
+      case 'description': {
+        const a = plainDescription(source.fields.description), b = plainDescription(target.fields.description);
+        if (a !== null && b !== null && a === b) continue;
+        if (a === null || b === null) reason = 'Rich text needs review before replacing or converting it.';
+        else if (target.side === 'ETSY') after = a;
         break;
+      }
       case 'variations': {
         const normalize = (v: string[]) => v.map(s => s.trim().toLowerCase()).sort();
         if (equal(normalize(source.fields.variations), normalize(target.fields.variations))) continue;
@@ -205,11 +216,12 @@ export function displayValue(value: Fields[FieldKey]): string {
 
 export function transferPlan(source: Listing) {
   const { title, description, price, tags, weight, dimensions, shippingProfile } = source.fields;
+  const plain = plainDescription(description);
   const destination = source.side === 'SHOPIFY' ? 'ETSY' : 'SHOPIFY';
   const blockers: string[] = [];
   const review: string[] = [];
   if (!title.trim() || (destination === 'ETSY' && [...title].length > 140)) blockers.push('Choose a destination-compatible title.');
-  if (!description.trim() || /<[^>]+>|&(?:#\w+|[a-z]+);/i.test(description)) blockers.push('Provide a plain-text destination description.');
+  if (!plain) blockers.push('Provide a plain-text destination description.');
   if (!price || price.currency !== 'CAD' || source.variantCount !== 1) blockers.push('A single variant with a CAD price is required.');
   if (destination === 'ETSY' && (tags.length > 13 || tags.some(t => [...t].length > 20))) blockers.push('Reduce tags to Etsy’s limits.');
   const profile = shippingProfile ? profiles[shippingProfile] ?? null : null;
@@ -217,7 +229,7 @@ export function transferPlan(source: Listing) {
   if (source.fields.images.length) review.push('Review image rights and media mapping before live transfer.');
   if (dimensions) review.push('Dimensions are copied as data. Carrier-calculated shipping needs separate configuration.');
   const fields: Fields = {
-    title, description, price: price ?? null, tags, weight, dimensions, shippingProfile: profile,
+    title, description: destination === 'ETSY' ? plain ?? description : description, price: price ?? null, tags, weight, dimensions, shippingProfile: profile,
     inventory: 0, variations: [], images: [...source.fields.images]
   };
   return { fields, blockers, review, destination };

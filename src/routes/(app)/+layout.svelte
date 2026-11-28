@@ -6,7 +6,7 @@
 </script>
 
 <div style="--accent: {data.accentColor}" class="flex min-h-screen bg-base">
-  <Sidebar />
+  <Sidebar showShuttle={data.showShuttle} />
 
   <main class="flex-1 min-w-0 flex flex-col">
     {@render children()}
