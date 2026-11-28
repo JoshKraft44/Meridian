@@ -16,7 +16,7 @@ Setup command:
 bash bin/cloud-setup.sh
 ```
 
-`DATABASE_URL` must be reachable from the coding environment. Railway private hostnames only work inside Railway. External database connectivity is pending approval; a private URL in the env file is not usable from an external coding environment.
+`.env.cloud` uses the approved external development database endpoint, `caboose.proxy.rlwy.net:22954`, with `sslmode=require`. Prisma connectivity and an active TLS session were verified. The deployed Railway app uses the private database address. Allow outbound TCP to this host and port in the coding environment; Railway private hostnames are not reachable from external coding environments.
 
 For a local preview, use `npm run dev -- --host 0.0.0.0 --port 3000`. Override `ORIGIN` with the preview URL if testing the built server. Keep `PUBLIC_APP_URL` on the stable Railway URL for OAuth callbacks; a local preview cannot receive a callback intended for the Railway app.
 
