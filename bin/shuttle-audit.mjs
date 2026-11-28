@@ -1,4 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { etsyRead } from '../src/lib/server/shuttle/etsy-read.mjs';
 import { allowedTarget, hostedDevelopment } from '../src/lib/server/shuttle/target.mjs';
 
 const seller = process.argv.includes('--seller');
@@ -99,7 +100,7 @@ if (ETSY_KEYSTRING && ETSY_SHARED_SECRET) {
     const { PrismaClient } = await import('@prisma/client');
     const db = new PrismaClient();
     try {
-      grant = await db.shuttleEtsyConnection.findUniqueOrThrow({ where: { id: 'development' }, select: { accessToken: true, shopId: true, expiresAt: true } });
+      grant = await db.shuttleEtsyConnection.findUniqueOrThrow({ where: { id: 'development' }, select: { accessToken: true, shopId: true, expiresAt: true, connectedAt: true } });
     } finally { await db.$disconnect(); }
     if (grant.expiresAt <= new Date()) throw new Error('Run the separate development token refresh first');
   }
@@ -107,11 +108,12 @@ if (ETSY_KEYSTRING && ETSY_SHARED_SECRET) {
   const sellerStats = { ownerMismatch: 0, inventoryReads: 0, products: 0, offerings: 0, productsWithSku: 0, offeringsWithSku: 0, inventoryStatus: {} };
   const ownerHeaders = grant ? { ...headers, Authorization: 'Bearer ' + grant.accessToken } : headers;
   const base = 'https://openapi.etsy.com/v3/application/';
-  const ping = await fetch(base + 'openapi-ping', { headers, redirect: 'error', signal: AbortSignal.timeout(12000) });
+  const ping = await etsyRead(base + 'openapi-ping', headers);
   const results = { attempted: 0, readable: 0, unavailable: 0, withListingTimestamp: 0, imagesRead: 0,
     sameListingFilenameEvidence: 0, otherProductFilenameEvidence: 0, httpStatusCounts: {} };
   for (const [id, owners] of [...ids].slice(0, 10)) {
-    const res = await fetch(base + 'listings/' + id + '?includes=Images', { headers: ownerHeaders, redirect: 'error', signal: AbortSignal.timeout(12000) });
+    await delay(550);
+    const res = await etsyRead(base + 'listings/' + id + '?includes=Images', ownerHeaders);
     results.attempted++;
     results.httpStatusCounts[res.status] = (results.httpStatusCounts[res.status] ?? 0) + 1;
     if (!res.ok) { results.unavailable++; if ([401,403,429].includes(res.status)) break; continue; }
@@ -120,7 +122,8 @@ if (ETSY_KEYSTRING && ETSY_SHARED_SECRET) {
     results.readable++;
     if (grant) {
       if (String(listing.shop_id) !== grant.shopId) { sellerStats.ownerMismatch++; continue; }
-      const inv = await fetch(base + 'listings/' + id + '/inventory', { headers: ownerHeaders, redirect: 'error', signal: AbortSignal.timeout(12000) });
+      await delay(550);
+      const inv = await etsyRead(base + 'listings/' + id + '/inventory', ownerHeaders);
       sellerStats.inventoryStatus[inv.status] = (sellerStats.inventoryStatus[inv.status] ?? 0) + 1;
       const listingSkus = new Set();
       if (inv.ok) {
@@ -158,6 +161,18 @@ if (ETSY_KEYSTRING && ETSY_SHARED_SECRET) {
       return { candidates, storedId };
     });
     const conflicts = rows.filter(({ candidates, storedId }) => candidates.length > 1 || candidates.some(k => claims.get(k) > 1 || (storedId && storedId !== k))).length;
+    const noCandidate = rows.filter(r => !r.candidates.length).length;
+    const outside = rows.filter(r => r.storedId && !checked.has(r.storedId)).length;
+    if (grant && results.attempted === Math.min(ids.size, 10) && results.readable === sellerStats.inventoryReads &&
+        !Object.keys(results.httpStatusCounts).some(status => ['401','403','429'].includes(status) || Number(status) >= 500)) {
+      const { PrismaClient } = await import('@prisma/client');
+      const db = new PrismaClient();
+      const date = new Date().toISOString().slice(0, 10);
+      const summary = `Catalog audit (${date} UTC): ${rows.length} Shopify products; ${checked.size} owned Etsy listings with seller inventory; ${sellerStats.offeringsWithSku}/${sellerStats.offerings} offerings with SKU. Within this Etsy sample, ${rows.length - noCandidate} Shopify products had evidence, ${conflicts} had conflicts and ${noCandidate} had no candidate. ${outside} stored IDs were outside the checked set.`;
+      try {
+        await db.shuttleEtsyCheck.updateMany({ where: { id: 'development', connectedAt: grant.connectedAt, NOT: { report: { has: summary } } }, data: { report: { push: summary } } });
+      } finally { await db.$disconnect(); }
+    }
     console.log('Development seller match audit', JSON.stringify({ ...sellerStats, shopifySample: rows.length, etsyOwnedSample: checked.size,
       noCandidateInSample: rows.filter(r => !r.candidates.length).length, withCandidate: rows.filter(r => r.candidates.length).length,
       ambiguousOrContradictory: conflicts, storedIdsOutsideSample: rows.filter(r => r.storedId && !checked.has(r.storedId)).length }));

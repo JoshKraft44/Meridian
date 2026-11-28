@@ -1,3 +1,4 @@
+import { etsyRead } from './etsy-read.mjs';
 import { db } from '$lib/db';
 import { env } from '$env/dynamic/private';
 import { refreshAccessToken } from '$lib/server/etsy/api';
@@ -20,9 +21,8 @@ export async function verifyDevelopmentEtsy() {
   }, { timeout: 25000 });
   const result: string[] = ['Development token refreshed and saved.'];
   async function read(path: string, label: string) {
-    const response = await fetch('https://openapi.etsy.com/v3/application/' + path, {
-      headers: { 'x-api-key': env.ETSY_KEYSTRING + ':' + env.ETSY_SHARED_SECRET, Authorization: 'Bearer ' + session.accessToken },
-      signal: AbortSignal.timeout(12000), redirect: 'error'
+    const response = await etsyRead('https://openapi.etsy.com/v3/application/' + path, {
+      'x-api-key': env.ETSY_KEYSTRING + ':' + env.ETSY_SHARED_SECRET, Authorization: 'Bearer ' + session.accessToken
     });
     if (!response.ok) { result.push(`${label} returned HTTP ${response.status}.`); return null; }
     return response.json();
@@ -42,6 +42,8 @@ export async function verifyDevelopmentEtsy() {
   } else if (listings) result.push('No active listing available for inventory, images or dimension checks.');
   const shipping = await read('shops/' + session.shopId + '/shipping-profiles', 'Shipping profiles');
   if (shipping) result.push(`Shipping profiles returned ${shipping.results?.length ?? 0} entries.`);
+  const prior = await db.shuttleEtsyCheck.findFirst({ where: { id: 'development', connectedAt: session.connectedAt }, select: { report: true } });
+  result.push(...(prior?.report.filter(line => line.startsWith('Catalog audit (')) ?? []));
   const checkedAt = new Date();
   const values = { connectedAt: session.connectedAt, checkedAt, report: result };
   await db.shuttleEtsyCheck.upsert({ where: { id: 'development' }, create: { id: 'development', ...values }, update: values });

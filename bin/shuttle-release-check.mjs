@@ -55,14 +55,13 @@ export async function checkRelease(db, revision) {
     if (grant) {
       try {
         let check = await db.shuttleEtsyCheck.findFirst({ where: { id: 'development', connectedAt: grant.connectedAt } });
-        const firstCheck = !check;
         if (!check) {
           await request('/shuttle?/verifyEtsy', {}, 85000);
           check = await db.shuttleEtsyCheck.findFirst({ where: { id: 'development', connectedAt: grant.connectedAt } });
         }
         if (check) {
           console.log('Development Etsy seller checks', JSON.stringify({ checked: check.checkedAt, report: check.report }));
-          if (firstCheck) {
+          if (!check.report.some(line => line.startsWith('Catalog audit ('))) {
             try {
               execFileSync(process.execPath, ['bin/shuttle-audit.mjs', '--seller'], { stdio: 'inherit', timeout: 90000 });
             } catch { console.log('Development seller match audit incomplete. Seller capability results are retained.'); }

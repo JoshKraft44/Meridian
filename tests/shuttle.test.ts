@@ -7,6 +7,7 @@ import { fixtures } from '../src/lib/shuttle/fixtures';
 import { applyPreview, confirmPair, createPreview, openWorkspace, readNotice, workspaceView } from '../src/lib/server/shuttle/workspace';
 import { allowedTarget, hostedDevelopment, development } from '../src/lib/server/shuttle/target.mjs';
 import { db } from '../src/lib/db';
+import { etsyRead } from '../src/lib/server/shuttle/etsy-read.mjs';
 
 const shopify = fixtures.filter(f => f.side === 'SHOPIFY'), etsy = fixtures.filter(f => f.side === 'ETSY');
 const main = shopify[0], target = etsy[0];
@@ -88,4 +89,18 @@ test('Postgres TLS, selection, concurrency, stale previews and notifications sur
     await db.shuttleFixture.deleteMany({ where: { workspace: name } });
     await db.$disconnect();
   }
+});
+
+test('Etsy reads retry transient throttling and respect a depleted daily quota', async t => {
+  let status = 429;
+  const mocked = t.mock.method(globalThis, 'fetch', async () => {
+    const response = new Response(null, { status, headers: { 'Retry-After': '0' } });
+    status = 200;
+    return response;
+  });
+  assert.equal((await etsyRead('https://example.invalid/fixture', {})).status, 200);
+  assert.equal(mocked.mock.callCount(), 2);
+  mocked.mock.mockImplementation(async () => new Response(null, { status: 429, headers: { 'x-remaining-today': '0' } }));
+  assert.equal((await etsyRead('https://example.invalid/fixture', {})).status, 429);
+  assert.equal(mocked.mock.callCount(), 3);
 });
