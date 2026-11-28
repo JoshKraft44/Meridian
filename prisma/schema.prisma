@@ -525,3 +525,67 @@ model ShuttleEtsyCheck {
   checkedAt   DateTime
   report      String[]
 }
+
+model ShuttleCatalogItem {
+  side     Platform
+  key      String
+  snapshot Json
+
+  @@id([side, key])
+}
+
+model ShuttleCatalogRun {
+  side       Platform  @id
+  startedAt  DateTime?
+  importedAt DateTime?
+  lease      String?
+  message    String?
+}
+
+model ShuttleUnlink {
+  workspace  String
+  shopifyKey String
+
+  @@id([workspace, shopifyKey])
+}
+
+model ShuttleTransfer {
+  id            String    @id
+  workspace     String
+  side          Platform
+  key           String
+  sourceVersion Int
+  changes       Json
+  resultKey     String?
+  appliedAt     DateTime?
+
+  @@index([workspace, side, key])
+}
+
+model ShuttleSale {
+  workspace     String
+  id            String
+  side          Platform
+  sourceKey     String
+  targetKey     String
+  title         String
+  variant       String?
+  quantity      Int
+  stock         Int?
+  variantStock  Int?
+  bundle        Boolean
+  occurredAt    DateTime
+  observedAt    DateTime
+  readAt        DateTime?
+
+  @@id([workspace, id])
+  @@index([workspace, occurredAt])
+}
+
+model ShuttleSalePoll {
+  id        String    @id
+  checkedAt DateTime?
+  startedAt DateTime?
+  lease     String?
+  message   String?
+}

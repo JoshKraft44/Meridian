@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { Prisma } from '@prisma/client';
 import { db } from '../../db';
-import { differences, fieldKeys, matchCatalog, type Direction, type Difference, type Fields, type Listing } from '../../shuttle/catalog';
+import { differences, fieldKeys, matchCatalog, transferPlan, type Direction, type Difference, type Fields, type Listing } from '../../shuttle/catalog';
 import { fixtures } from '../../shuttle/fixtures';
-import { allowedTarget } from './target.mjs';
+import { allowedTarget, hostedDevelopment } from './target.mjs';
 
 type Connection = Prisma.TransactionClient;
 export class FixtureError extends Error {
@@ -17,22 +17,47 @@ function requireFixtures() {
 export async function openWorkspace(workspace: string) {
   requireFixtures();
   await db.shuttleFixture.createMany({
-    data: fixtures.map(f => ({ workspace, side: f.side, key: f.key, fields: f.fields, updatedAt: new Date(f.updatedAt) })),
+    data: fixtures.map(f => ({ workspace, side: f.side, key: f.key, fields: f.fields, updatedAt: new Date(f.updatedAt ?? '2026-11-20T17:20:00Z') })),
     skipDuplicates: true
   });
 }
 
+export function matchWorkspace(workspace: string, live = false) {
+  return live ? 'live/' + workspace : workspace;
+}
+
 async function catalog(tx: Connection, workspace: string) {
-  const records = await tx.shuttleFixture.findMany({ where: { workspace } });
-  const saved = new Map(records.map(record => [record.side + '/' + record.key, record]));
-  const listings: Listing[] = fixtures.map(f => {
-    const record = saved.get(f.side + '/' + f.key);
-    if (!record) throw new FixtureError('Reload the catalog to initialize this workspace.', 409);
-    return { ...f, fields: record.fields as unknown as Fields, updatedAt: record.updatedAt.toISOString(), version: record.version };
-  });
+  let listings: Listing[];
+  const live = workspace.startsWith('live/');
+  if (live) {
+    if (!allowedTarget() || !hostedDevelopment()) throw new FixtureError('The live catalog is available on hosted development.');
+    listings = (await tx.shuttleCatalogItem.findMany()).map(row => row.snapshot as unknown as Listing);
+  } else {
+    const records = await tx.shuttleFixture.findMany({ where: { workspace } });
+    const original = new Map(fixtures.map(f => [f.side + '/' + f.key, f]));
+    listings = records.map(record => {
+      const fields = record.fields as unknown as Fields & { _transfer?: Partial<Listing> };
+      const template = original.get(record.side + '/' + record.key);
+      const changes = fields._transfer;
+      const photos = fields.images.map(id => template?.photos?.find(p => p.id === id) ??
+        fixtures.flatMap(f => f.photos ?? []).find(p => p.id === id) ?? { id });
+      return {
+        skus: [], etsyImageIds: [], mappedDimensions: true, variantCount: 1, ...template, ...changes,
+        key: record.key, side: record.side, photos, fields: { ...template?.fields, ...fields },
+        updatedAt: record.updatedAt.toISOString(), version: record.version
+      };
+    });
+  }
   const etsy = listings.filter(f => f.side === 'ETSY');
-  const confirmed = await tx.shuttleMatch.findMany({ where: { workspace } });
-  return { etsy, rows: matchCatalog(listings.filter(f => f.side === 'SHOPIFY'), etsy, confirmed) };
+  const shopify = listings.filter(f => f.side === 'SHOPIFY');
+  const [confirmed, ignored] = await Promise.all([
+    tx.shuttleMatch.findMany({ where: { workspace } }), tx.shuttleUnlink.findMany({ where: { workspace } })
+  ]);
+  return { etsy, shopify, rows: matchCatalog(shopify, etsy, confirmed, ignored.map(row => row.shopifyKey)) };
+}
+
+export async function liveWorkspaceView(workspace: string) {
+  return catalog(db, matchWorkspace(workspace, true));
 }
 
 export async function workspaceView(workspace: string) {
@@ -69,8 +94,20 @@ export function confirmPair(workspace: string, shopifyKey: string, etsyKey: stri
     if (rows.some(r => r.item.key !== shopifyKey && r.target?.key === etsyKey)) {
       throw new FixtureError('Another Shopify listing already matches this Etsy listing.', 409);
     }
+    await tx.shuttleUnlink.deleteMany({ where: { workspace, shopifyKey } });
     await tx.shuttleMatch.upsert({
       where: { workspace_shopifyKey: { workspace, shopifyKey } }, create: { workspace, shopifyKey, etsyKey }, update: { etsyKey }
+    });
+  });
+}
+
+export function unlinkPair(workspace: string, shopifyKey: string) {
+  return edit(async tx => {
+    const { rows } = await catalog(tx, workspace);
+    if (!rows.some(row => row.item.key === shopifyKey)) throw new FixtureError('Listing is unavailable.', 404);
+    await tx.shuttleMatch.deleteMany({ where: { workspace, shopifyKey } });
+    await tx.shuttleUnlink.upsert({
+      where: { workspace_shopifyKey: { workspace, shopifyKey } }, update: {}, create: { workspace, shopifyKey }
     });
   });
 }
@@ -84,9 +121,12 @@ async function pair(tx: Connection, workspace: string, shopifyKey: string, direc
   return { source, target, etsyKey: row.target.key };
 }
 
-export function createPreview(workspace: string, shopifyKey: string, direction: Direction, selected: string[]) {
+export function createPreview(workspace: string, shopifyKey: string, direction: Direction, selected: string[], expected?: string) {
   return edit(async tx => {
     const { source, target, etsyKey } = await pair(tx, workspace, shopifyKey, direction);
+    if (expected && expected !== [source.key, source.version, target.key, target.version].join('/')) {
+      throw new FixtureError('A listing or match changed. Review the comparison again.', 409);
+    }
     const keys = [...new Set(selected)];
     const changes = differences(source, target).filter(c => keys.includes(c.key));
     if (!keys.length || changes.length !== keys.length || changes.some(c => c.reason)) {
@@ -105,6 +145,7 @@ export function createPreview(workspace: string, shopifyKey: string, direction: 
 
 export function applyPreview(workspace: string, id: string) {
   return edit(async tx => {
+    if (workspace.startsWith('live/')) throw new FixtureError('Use fixtures to apply a development preview.');
     const preview = await tx.shuttlePreview.findFirst({ where: { workspace, id } });
     if (!preview) throw new FixtureError('Preview could not be found.', 404);
     if (preview.appliedAt) return { replay: true };
@@ -136,4 +177,57 @@ export function applyPreview(workspace: string, id: string) {
 export async function readNotice(workspace: string, id: string) {
   requireFixtures();
   await db.shuttlePreview.updateMany({ where: { workspace, id, readAt: null, appliedAt: { not: null } }, data: { readAt: new Date() } });
+}
+
+export function createTransfer(workspace: string, side: Listing['side'], key: string, expectedVersion: number) {
+  return edit(async tx => {
+    if (workspace.startsWith('live/')) throw new FixtureError('Use the fixture catalog to run a transfer.');
+    const { shopify, etsy, rows } = await catalog(tx, workspace);
+    const source = (side === 'SHOPIFY' ? shopify : etsy).find(f => f.key === key);
+    if (!source) throw new FixtureError('Source listing is unavailable.', 404);
+    if (rows.some(r => r.target && (side === 'SHOPIFY' ? r.item.key === key : r.target.key === key))) {
+      throw new FixtureError('A match already exists. Use Update to change the destination.', 409);
+    }
+    if (source.version !== expectedVersion) throw new FixtureError('Source changed. Review the transfer again.', 409);
+    const plan = transferPlan(source);
+    const id = createHash('sha256').update(JSON.stringify([workspace, side, key, source.version, plan])).digest('hex');
+    return tx.shuttleTransfer.upsert({
+      where: { id }, update: {}, create: { id, workspace, side, key, sourceVersion: source.version, changes: plan }
+    });
+  });
+}
+
+export function applyTransfer(workspace: string, id: string) {
+  return edit(async tx => {
+    if (workspace.startsWith('live/')) throw new FixtureError('Use the fixture catalog to run a transfer.');
+    const transfer = await tx.shuttleTransfer.findFirst({ where: { workspace, id } });
+    if (!transfer) throw new FixtureError('Transfer preview is unavailable.', 404);
+    if (transfer.resultKey) return transfer.resultKey;
+    const { shopify, etsy, rows } = await catalog(tx, workspace);
+    const source = (transfer.side === 'SHOPIFY' ? shopify : etsy).find(f => f.key === transfer.key);
+    if (!source || source.version !== transfer.sourceVersion) throw new FixtureError('Source changed. Review the transfer again.', 409);
+    if (rows.some(r => r.target && (source.side === 'SHOPIFY' ? r.item.key === source.key : r.target.key === source.key))) {
+      throw new FixtureError('The source is now matched. Review the listing.', 409);
+    }
+    const plan = transferPlan(source);
+    if (!isDeepStrictEqual(plan, transfer.changes)) throw new FixtureError('Transfer mapping changed. Preview it again.', 409);
+    if (plan.blockers.length) throw new FixtureError(plan.blockers.join(' '));
+    const destination = source.side === 'SHOPIFY' ? 'ETSY' : 'SHOPIFY';
+    const key = 'D-' + id.slice(0, 16);
+    const shopifyKey = source.side === 'SHOPIFY' ? source.key : key;
+    const etsyKey = source.side === 'ETSY' ? source.key : key;
+    const now = new Date();
+    await tx.shuttleFixture.create({
+      data: { key, workspace, side: destination, updatedAt: now, fields: { ...plan.fields, _transfer: {
+        state: 'draft', createdAt: now.toISOString(), transferredAt: now.toISOString(), variantCount: 1,
+        ...(destination === 'SHOPIFY' ? { etsyId: source.key } : {})
+      } } }
+    });
+    await tx.shuttleUnlink.deleteMany({ where: { workspace, shopifyKey } });
+    await tx.shuttleMatch.upsert({
+      where: { workspace_shopifyKey: { workspace, shopifyKey } }, create: { workspace, shopifyKey, etsyKey }, update: { etsyKey }
+    });
+    await tx.shuttleTransfer.update({ where: { id }, data: { resultKey: key, appliedAt: now } });
+    return key;
+  });
 }
