@@ -1,0 +1,10 @@
+.git/
+.railway/
+.env
+.env.*
+node_modules/
+.svelte-kit/
+build/
+.shuttle-local/
+test-results/
+playwright-report/

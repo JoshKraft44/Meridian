@@ -16,7 +16,7 @@ Setup command:
 bash bin/cloud-setup.sh
 ```
 
-`.env.cloud` uses the approved external development database endpoint, `caboose.proxy.rlwy.net:22954`, with `sslmode=require`. Prisma connectivity and an active TLS session were verified. The deployed Railway app uses the private database address. Allow outbound TCP to this host and port in the coding environment; Railway private hostnames are not reachable from external coding environments.
+Use an isolated local Postgres database for development and automated tests. The deployed development app uses its private database address. Apply hosted schema changes inside Railway and verify persistence via the authenticated HTTPS app. A direct PostgreSQL connection from Codex Cloud to Railway is not a completion gate.
 
 For a local preview, use `npm run dev -- --host 0.0.0.0 --port 3000`. Override `ORIGIN` with the preview URL if testing the built server. Keep `PUBLIC_APP_URL` on the stable Railway URL for OAuth callbacks; a local preview cannot receive a callback intended for the Railway app.
 
