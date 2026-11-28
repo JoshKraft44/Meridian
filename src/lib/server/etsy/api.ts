@@ -146,6 +146,7 @@ export async function exchangeCode(
 ): Promise<{ access_token: string; refresh_token: string; expires_in: number }> {
 	if (!env.ETSY_KEYSTRING) throw new Error('Etsy is not configured');
 	const res = await fetch(TOKEN_URL, {
+		signal: AbortSignal.timeout(12000),
 		method: 'POST',
 		headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
 		body: new URLSearchParams({
@@ -165,6 +166,7 @@ export async function refreshAccessToken(
 ): Promise<{ access_token: string; refresh_token: string; expires_in: number }> {
 	if (!env.ETSY_KEYSTRING) throw new Error('Etsy is not configured');
 	const res = await fetch(TOKEN_URL, {
+		signal: AbortSignal.timeout(12000),
 		method: 'POST',
 		headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
 		body: new URLSearchParams({

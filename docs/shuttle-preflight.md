@@ -14,7 +14,7 @@ Target `codex/shuttle-cloud-setup` → Railway **development / shuttle-dev**. On
 | Matching and field compatibility | First 40 products: 20 distinct shuttle.etsy_id values, 2/50 variants with a SKU (the same SKU on 2 products), zero explicit image-ID metafields, 272/275 image filenames with an Etsy-like ID. Four filename IDs occur on multiple products. Public Etsy reads confirmed 10/10 sampled listing IDs, 95 images, 87 filename IDs on the expected product and 10 timestamps. Other links, offerings and catalog-wide ambiguity remain unverified. More Shopify pages exist. |
 | Design | Original Shuttle screens and update-menu screenshot pending from owner. No visual parity claim. |
 | Notifications and safety | Four automated fixture tests passed, including simultaneous retries, deduplication, stale and reverse previews, field restrictions, receipt persistence and locked targets. The in-app notification is the test destination. External delivery is unconfigured. |
-| Browser and resilience | Exercise both directions, filters, sorting, manual matches, selected previews, retries, replay, duplicate suppression, reverse sync and persistence. |
+| Browser and resilience | Local Chromium passed normal authentication, manual conflict review, filters, empty results, sorting, both directions, selective previews, apply, read state across reload, mobile overflow, blocked legacy sync and sign-out. Public hosted sign-in is tracked separately. |
 
 Keep fixture results separate from live integration results. Record deployment ID and browser evidence before marking the hosted build complete.
 

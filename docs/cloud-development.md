@@ -1,54 +1,44 @@
-# Shuttle development environment
+# Shuttle development
 
-Railway project: `superb-mercy` (`768bf79b-04cb-4d1d-87f4-dbe351794d98`).
-Environment: `development` (`bbafe1ed-3fc1-40da-b026-01d88990114e`).
-App: `shuttle-dev` (`838adfe1-db66-48f8-ad12-a9a3dd318735`).
-Database: `Postgres-kY4r`, separate from production with no copied records or OAuth tokens.
-URL: https://shuttle-dev-development.up.railway.app
+Use the existing Meridian checkout on `codex/shuttle-cloud-setup`. Read AGENTS.md and the tracked [preflight](shuttle-preflight.md). Production deployment, inventory automation and storefront mutations require separate authorization.
 
-## Cloud setup
+| Railway target | Value |
+| --- | --- |
+| Project | superb-mercy · `768bf79b-04cb-4d1d-87f4-dbe351794d98` |
+| Environment | development · `bbafe1ed-3fc1-40da-b026-01d88990114e` |
+| Service | shuttle-dev · `838adfe1-db66-48f8-ad12-a9a3dd318735` |
+| Database | Postgres-kY4r, private to development |
+| App | https://shuttle-dev-development.up.railway.app/shuttle |
 
-Use the Meridian repository with Node 22. Copy variables from the local, ignored `.env.cloud` into the cloud environment; copy values without the surrounding quotes. Preserve dollar signs in `ADMIN_PASSWORD_HASH`. This uses the existing Meridian login with a separate session secret.
+## Local development
 
-Setup command:
+Use Node 22 and PostgreSQL client/server tools. The cloud installation prepares these tools. On this machine `bin/shuttle-local.sh` uses a certificate-verified TLS connection to an isolated cluster on 127.0.0.1:55432. It starts PostgreSQL when needed, overrides the inherited database URL, clears store and Railway credentials in its child process and disables the scheduler. The local account is `shuttle-local`; its generated password is in the owner-only file `/workspace/.shuttle-local/login-password`. Keep the local database and credentials outside Git.
 
 ```sh
 bash bin/cloud-setup.sh
+bash bin/shuttle-local.sh npm run test:shuttle
+bash bin/shuttle-local.sh python3 tests/shuttle-browser.py
+bash bin/shuttle-local.sh
 ```
 
-Use an isolated local Postgres database for development and automated tests. The deployed development app uses its private database address. Apply hosted schema changes inside Railway and verify persistence via the authenticated HTTPS app. A direct PostgreSQL connection from Codex Cloud to Railway is not a completion gate.
+The setup runs npm ci, Prisma generation, local schema initialization, type checking and the production build. The browser test uses installed Playwright Python and Chromium with the built app. The last command starts the fixture UI on local port 5317. A later machine must restart these processes. No gateway or public PostgreSQL route is needed.
 
-For a local preview, use `npm run dev -- --host 0.0.0.0 --port 3000`. Override `ORIGIN` with the preview URL if testing the built server. Keep `PUBLIC_APP_URL` on the stable Railway URL for OAuth callbacks; a local preview cannot receive a callback intended for the Railway app.
+## Deployment
 
-The cloud environment needs package registry access, Prisma engine downloads, GitHub, the Shopify shop hostname, `api.etsy.com`, `openapi.etsy.com`, image hosts used by fixtures, and the development database endpoint. Railway deployment also needs `backboard.railway.com` and the upload hosts used by its CLI. PostgreSQL uses TCP, so an HTTPS-only allowlist is insufficient.
-
-## Development deployment
-
-The initial deployment is uploaded from this checkout; it does not automatically follow the production branch. Future cloud work needs an environment-scoped `RAILWAY_TOKEN` to deploy. The local Railway OAuth login returned `Not Authorized` when creating a project token. Create a project token scoped to **development** in Railway project settings, then add it as `RAILWAY_TOKEN` in the cloud environment. Do not copy the local Railway login or use a workspace-wide token.
-
-With Railway CLI installed:
+Push the reviewed milestone to the development branch. Use an environment-scoped Railway project token and direct runtime bindings for RAILWAY_PROJECT_ID, RAILWAY_ENVIRONMENT_ID and RAILWAY_SERVICE_ID. The deployment command verifies the token, domain and service database before uploading the committed branch archive. Set SHUTTLE_RAILWAY_CLI to the official CLI executable if it is outside PATH.
 
 ```sh
-railway up --project 768bf79b-04cb-4d1d-87f4-dbe351794d98 --environment bbafe1ed-3fc1-40da-b026-01d88990114e --service 838adfe1-db66-48f8-ad12-a9a3dd318735 --detach
+NODE_USE_ENV_PROXY=1 node bin/deploy-shuttle.mjs
 ```
 
-The development service runs `npx prisma generate && npm run build`, initializes its schema with `npx prisma db push`, then starts `node build`. Existing migrations lack a complete initial baseline, so `prisma migrate deploy` alone cannot initialize an empty database. Establish a migration baseline during the rebuild before adopting migration-only deployments. Never use `db push --accept-data-loss` against shared data.
+The script excludes the production `.railway/railway.ts` and places `deploy/shuttle/railway.json` at the root of the temporary upload. The Railway pre-deploy applies only the additive Shuttle tables in the existing development database. It starts a private copy of the built app with temporary local credentials and tests sign-in, a selective preview, fixture apply and a persistent notification. The public development app reads that receipt from its own process at `/api/shuttle/health` and returns the exact revision. Watch the deployment through SUCCESS and verify that revision over HTTPS.
 
-`.railway/railway.ts` manages the production Meridian service. Do not apply that configuration to development. Keep development targets explicit in deployment commands.
+The legacy Meridian migrations lack a complete initial baseline. The development service already has that baseline. Never reset the service database or use forced schema reconciliation.
 
-## Account connections
+## Account access and field mapping
 
-The app credentials in `.env.cloud` belong to live Shopify and Etsy accounts. `DISABLE_SCHEDULER=true` disables automatic sync, review writes and social publishing; it does not restrict manual API writes. Do not run live mutation tests. Build fixtures and preview/dry-run behavior before enabling inventory or listing changes.
+The dev workspace restricts routes to authentication, isolated fixtures, readiness and the development Etsy consent flow. Its fixture actions have no live store write client. A verified read-only Shopify/Etsy public sample can be rerun with `NODE_USE_ENV_PROXY=1 node bin/shuttle-audit.mjs` from the configured outer shell. Only aggregate results are printed.
 
-OAuth tokens are intentionally not copied from production. Add these callback URLs to the existing apps without removing their production callbacks, then authorize the development instance when integration testing requires it:
+Register the additional Etsy callback `https://shuttle-dev-development.up.railway.app/api/etsy/callback` on the existing Etsy app. Log into the hosted workspace and select **Connections → Connect Etsy**. It requests listings_r, shops_r and profile_r and stores the new grant in ShuttleEtsyConnection. **Test refresh and seller reads** rotates that development token, persists the result, and checks listings, offerings, images, dimensions, update timestamps and shipping profiles. Keep existing production callbacks and tokens separate. Shopify catalog reads use the app’s authorized client credentials. See the [field compatibility table](shuttle-fields.md).
 
-- Shopify: `https://shuttle-dev-development.up.railway.app/api/shopify/callback`
-- Etsy: `https://shuttle-dev-development.up.railway.app/api/etsy/callback`
-
-These registrations and browser authorizations are not completed by setting environment variables. Confirm required scopes and Etsy order-address access before building fulfillment imports. Do not refresh or reuse production Etsy OAuth tokens in development.
-
-Meta and Gemini credentials are excluded because the Shuttle rebuild does not need them. `JUDGEME_API_TOKEN` is only needed if Judge.me review imports are included. No Redis, object storage or separate worker has been added; start with the existing monolith and Postgres.
-
-## Long task checkpoints
-
-Commit the environment preparation first. Build mapping/import previews next, then idempotent sync and its tests, then UI. Record completed checks and the next step in a tracked task note at each milestone. Export and verify existing Shuttle mappings/settings before cutover, and keep a single owner of inventory updates.
+The in-app notification list is the test destination. No external notification channel or storefront automation is enabled.

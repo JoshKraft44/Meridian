@@ -1,10 +1,11 @@
+import { shuttleRequested } from '$lib/server/shuttle/target.mjs';
 import { redirect, fail } from '@sveltejs/kit';
 import type { PageServerLoad, Actions } from './$types';
 import { validateCredentials, createSession, cookieOptions } from '$lib/server/auth';
 
 export const load: PageServerLoad = ({ locals }) => {
   if (locals.user) {
-    redirect(302, '/');
+    redirect(302, shuttleRequested() ? '/shuttle' : '/');
   }
 };
 
@@ -26,6 +27,6 @@ export const actions: Actions = {
     const token = createSession(username);
     cookies.set('session', token, cookieOptions);
 
-    redirect(302, '/');
+    redirect(302, shuttleRequested() ? '/shuttle' : '/');
   }
 };

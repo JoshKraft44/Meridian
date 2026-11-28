@@ -2,9 +2,11 @@ import type { Handle } from '@sveltejs/kit';
 import { env } from '$env/dynamic/private';
 import { readSession } from '$lib/server/auth';
 import { verifySessionToken } from '$lib/server/shopify/sessionToken';
+import { building } from '$app/environment';
+import { allowedTarget, shuttleRequested } from '$lib/server/shuttle/target.mjs';
 import { startScheduler } from '$lib/server/scheduler';
 
-startScheduler();
+if (!building && !shuttleRequested()) startScheduler();
 
 // Inside the Shopify admin there are no Meridian cookies (third-party cookies are blocked
 // in the iframe), so App Bridge's session token stands in for the login.
@@ -27,6 +29,18 @@ export const handle: Handle = async ({ event, resolve }) => {
     const user = readSession(sessionCookie);
     if (user) {
       event.locals.user = user;
+    }
+  }
+
+  if (shuttleRequested()) {
+    if (!allowedTarget()) return new Response('Shuttle development configuration is incomplete', { status: 503 });
+    const path = event.url.pathname.replace(/\/__data\.json$/, '').replace(/\/$/, '') || '/';
+    if ((path === '/' || path === '/settings') && event.request.method === 'GET') {
+      return new Response(null, { status: 302, headers: { location: event.locals.user ? '/shuttle' : '/login' } });
+    }
+    const allowed = ['/login', '/shuttle', '/api/auth/logout', '/api/etsy/install', '/api/etsy/callback', '/api/shuttle/health'];
+    if (!allowed.includes(path) && !path.startsWith('/_app/') && path !== '/favicon.png') {
+      return new Response('Unavailable in the Shuttle fixture workspace', { status: 404 });
     }
   }
 
