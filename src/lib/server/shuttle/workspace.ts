@@ -3,10 +3,12 @@ import { isDeepStrictEqual } from 'node:util';
 import { Prisma } from '@prisma/client';
 import { db } from '../../db';
 import { differences, fieldKeys, isSoldOut, matchCatalog, transferPlan, type Direction, type Difference, type Fields, type Listing } from '../../shuttle/catalog';
+import { editableStatus, editStatuses, quickEditQuantities, quickEditVersion, type EditStatus, type QuickEditChange } from '../../shuttle/quick-edit';
 import { fixtures } from '../../shuttle/fixtures';
 import { allowedTarget, hostedDevelopment } from './target.mjs';
 
 type Connection = Prisma.TransactionClient;
+type FixtureFields = Fields & { _transfer?: Partial<Listing>; _variantStock?: Record<string, number> };
 export class FixtureError extends Error {
   constructor(message: string, public status: 400 | 404 | 409 = 400) { super(message); }
 }
@@ -36,11 +38,12 @@ async function catalog(tx: Connection, workspace: string) {
     const records = await tx.shuttleFixture.findMany({ where: { workspace } });
     const original = new Map(fixtures.map(f => [f.side + '/' + f.key, f]));
     listings = records.map(record => {
-      const fields = record.fields as unknown as Fields & { _transfer?: Partial<Listing> };
+      const fields = record.fields as unknown as FixtureFields;
       const template = original.get(record.side + '/' + record.key);
       const changes = fields._transfer;
       const variants = template?.variants?.map(v => template.variantCount === 1
-        ? { ...v, price: fields.price ?? null, quantity: fields.inventory, weight: fields.weight } : v);
+        ? { ...v, price: fields.price ?? null, quantity: fields.inventory, weight: fields.weight }
+        : { ...v, quantity: fields._variantStock?.[v.id] ?? v.quantity });
       const photos = fields.images.map(id => template?.photos?.find(p => p.id === id) ??
         fixtures.flatMap(f => f.photos ?? []).find(p => p.id === id) ?? { id });
       return {
@@ -134,6 +137,69 @@ export function ignoreListing(workspace: string, side: Listing['side'], key: str
 
 export function restoreListing(workspace: string, side: Listing['side'], key: string) {
   return edit(tx => tx.shuttleIgnoredListing.deleteMany({ where: { workspace, side, key } }));
+}
+
+export function saveQuickEdit(workspace: string, item: string, revision: string, form: FormData) {
+  return edit(async tx => {
+    const { etsy, rows } = await catalog(tx, workspace);
+    const row = rows.find(row => row.item.key === item);
+    const unpairedEtsy = etsy.find(listing => 'etsy-' + listing.key === item && !rows.some(match => match.target?.key === listing.key));
+    const listings = row ? [row.item, ...(row.target ? [row.target] : [])] : unpairedEtsy ? [unpairedEtsy] : [];
+    if (!listings.length || quickEditVersion(listings) !== revision) {
+      throw new FixtureError('This listing or its match changed. Reopen Quick Edit and try again.', 409);
+    }
+
+    const changes = listings.flatMap(listing => {
+      const selected = form.get(listing.side + ':status');
+      if (selected && !editStatuses.includes(selected as EditStatus)) throw new FixtureError('Choose a valid listing status.');
+      const status = selected && selected !== editableStatus(listing.state) ? selected as EditStatus : undefined;
+      const quantities = Object.fromEntries(quickEditQuantities(listing).flatMap(quantity => {
+        if (quantity.value === null) return [];
+        const value = form.get(listing.side + ':quantity:' + quantity.key);
+        if (value === null) return [];
+        if (value === String(quantity.value)) return [];
+        const amount = Number(value);
+        if (typeof value !== 'string' || !/^\d+$/.test(value) || !Number.isSafeInteger(amount) || amount > 2147483647) {
+          throw new FixtureError('Enter a whole quantity of zero or more.');
+        }
+        return amount === quantity.value ? [] : [[quantity.key, amount]];
+      }));
+      if (!status && !Object.keys(quantities).length) return [];
+      return [{ side: listing.side, ...(status ? { status } : {}), quantities }] satisfies QuickEditChange[];
+    });
+    if (workspace.startsWith('live/')) {
+      if (changes.length) {
+        await tx.shuttleQuickEdit.upsert({
+          where: { workspace_item: { workspace, item } }, create: { workspace, item, revision, changes }, update: { revision, changes }
+        });
+      } else {
+        await tx.shuttleQuickEdit.deleteMany({ where: { workspace, item } });
+      }
+      return;
+    }
+
+    const now = new Date();
+    for (const change of changes) {
+      const listing = listings.find(listing => listing.side === change.side)!;
+      const fields = { ...listing.fields } as FixtureFields;
+      if (change.status) fields._transfer = { ...fields._transfer,
+        state: change.status === 'inactive' && listing.side === 'SHOPIFY' ? 'archived' : change.status };
+      if (change.quantities.total !== undefined) {
+        fields.inventory = change.quantities.total;
+      } else if (Object.keys(change.quantities).length) {
+        fields._variantStock = { ...fields._variantStock, ...change.quantities };
+        const variants = listing.variants ?? [];
+        if (variants.every(variant => variant.quantity !== null)) {
+          fields.inventory = variants.reduce((sum, variant) => sum + (fields._variantStock?.[variant.id] ?? variant.quantity!), 0);
+        }
+      }
+      const updated = await tx.shuttleFixture.updateMany({
+        where: { workspace, side: listing.side, key: listing.key, version: listing.version },
+        data: { fields: fields as Prisma.InputJsonValue, updatedAt: now, version: { increment: 1 } }
+      });
+      if (!updated.count) throw new FixtureError('This listing changed. Reopen Quick Edit and try again.', 409);
+    }
+  });
 }
 
 async function pair(tx: Connection, workspace: string, shopifyKey: string, direction: string) {

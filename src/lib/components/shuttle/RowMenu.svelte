@@ -3,14 +3,21 @@
   let { id, label, children }: { id: string; label: string; children: Snippet } = $props();
 </script>
 
-<button type="button" class="btn-outline" popovertarget={id}>{label} <span aria-hidden="true">⌄</span></button>
+<button type="button" class="btn-outline" popovertarget={id}>{label} <span class="chevron" aria-hidden="true"></span></button>
 <div {id} popover aria-label={label}>
   {@render children()}
 </div>
 
 <style>
   button { gap: .4rem; }
-  button span { opacity: .8; font-size: 1rem; line-height: .8; }
+  .chevron {
+    width: .4rem;
+    height: .4rem;
+    flex: none;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    transform: translateY(-.1rem) rotate(45deg);
+  }
   [popover] {
     position: fixed;
     position-area: bottom span-left;

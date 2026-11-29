@@ -4,7 +4,8 @@ import { db } from '$lib/db';
 import { differences, isSoldOut, transferPlan, variantPairs, type Direction, type Difference, type Listing, type Side } from '$lib/shuttle/catalog';
 import { allowedTarget, hostedDevelopment } from '$lib/server/shuttle/target.mjs';
 import { applyPreview, applyTransfer, confirmPair, createPreview, createTransfer, FixtureError, liveWorkspaceView,
-  ignoreListing, matchWorkspace, readNotice, restoreListing, unlinkPair, workspaceView } from '$lib/server/shuttle/workspace';
+  ignoreListing, matchWorkspace, readNotice, restoreListing, saveQuickEdit, unlinkPair, workspaceView } from '$lib/server/shuttle/workspace';
+import { quickEditVersion, type QuickEditChange } from '$lib/shuttle/quick-edit';
 import { verifyDevelopmentEtsy } from '$lib/server/shuttle/etsy';
 import { importCatalog } from '$lib/server/shuttle/import';
 import { pollSales, sampleSale } from '$lib/server/shuttle/sales';
@@ -82,6 +83,11 @@ export const load: PageServerLoad = async event => {
   const pageSize = 35, pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const page = Math.min(pageCount, Math.max(1, Math.floor(Number(params.get('page')) || 1)));
   const selected = entries.find(row => row.id === params.get('item')) ?? null;
+  const quickListings = params.get('pane') === 'quick-edit' && selected ? [selected.shopify, selected.etsy].filter((item): item is Listing => item !== null) : [];
+  const quickRevision = quickEditVersion(quickListings);
+  const draft = live && quickListings.length && selected ? await db.shuttleQuickEdit.findUnique({
+    where: { workspace_item: { workspace: scope, item: selected.id } }
+  }) : null;
   const direction: Direction = params.get('direction') === 'ETSY_TO_SHOPIFY' ? 'ETSY_TO_SHOPIFY' : 'SHOPIFY_TO_ETSY';
   const source = direction === 'SHOPIFY_TO_ETSY' ? selected?.shopify : selected?.etsy;
   const target = direction === 'SHOPIFY_TO_ETSY' ? selected?.etsy : selected?.shopify;
@@ -109,6 +115,8 @@ export const load: PageServerLoad = async event => {
   const requestedProfile = params.get('profile') ?? '';
   const chosenProfile = destinationProfiles.some(([id]) => id === requestedProfile) ? requestedProfile : undefined;
   return {
+    quickListings, quickRevision, quickDraft: draft?.revision === quickRevision ? draft.changes as unknown as QuickEditChange[] : [],
+    quickDraftStale: !!draft && draft.revision !== quickRevision, quickSaved: params.get('saved') === 'quick-edit',
     destinationProfiles, chosenProfile, entries: filtered.slice((page - 1) * pageSize, page * pageSize), matched: paired.size, reviewCount: activeEntries.filter(r => r.status === 'review').length, total: activeEntries.length, filtered: filtered.length,
     selected, query, view, match, state, group, groups, sort, discrepancy, changed, page, pageCount, live, hosted, connected: !!grant,
     direction, source, target, diff, expected, pane: params.get('pane'), options: options.map(i => ({ key: i.key, title: i.fields.title })),
@@ -134,7 +142,7 @@ function action(fn: (name: string, data: FormData, url: URL) => Promise<void | {
 }
 function location(url: URL, updates: Record<string, string>, section = '') {
   const params = new URLSearchParams(url.searchParams);
-  for (const key of [...params.keys()]) if (key.startsWith('/') || ['preview', 'transfer'].includes(key)) params.delete(key);
+  for (const key of [...params.keys()]) if (key.startsWith('/') || ['preview', 'transfer', 'saved'].includes(key)) params.delete(key);
   for (const [key, value] of Object.entries(updates)) value ? params.set(key, value) : params.delete(key);
   redirect(303, '/shuttle?' + params + (section ? '#' + section : ''));
 }
@@ -156,6 +164,11 @@ export const actions: Actions = {
   restore: action(async (name, data, url) => {
     await restoreListing(matchWorkspace(name, isLive(url, name)), listingSide(data), String(data.get('key')));
     location(url, { pane: '', item: '' });
+  }),
+  quickEdit: action(async (name, data, url) => {
+    const item = String(data.get('item') ?? '');
+    await saveQuickEdit(matchWorkspace(name, isLive(url, name)), item, String(data.get('revision') ?? ''), data);
+    location(url, { item, pane: 'quick-edit', saved: 'quick-edit' });
   }),
   preview: action(async (name, data, url) => {
     const item = String(data.get('item')), direction = String(data.get('direction')) as Direction;

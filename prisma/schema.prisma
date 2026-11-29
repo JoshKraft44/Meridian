@@ -598,3 +598,13 @@ model ShuttleIgnoredListing {
 
   @@id([workspace, side, key])
 }
+
+model ShuttleQuickEdit {
+  workspace String
+  item      String
+  revision  String
+  changes   Json
+  updatedAt DateTime @updatedAt
+
+  @@id([workspace, item])
+}

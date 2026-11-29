@@ -2,6 +2,8 @@
 
 The Shuttle tab opens the live development catalog. All listings represents each matched pair once and includes listings available on only one platform. Shopify and Etsy change the search, state and organization filters. Both storefronts remain visible on a pair. Use the updated-date sort for either platform or sort by title. Inventory counts may be unavailable for untracked listings. Creation, last catalog read and transfer dates appear in listing details.
 
+Use **Quick Edit** to set a listing’s quantity or status. A matched row shows both storefronts, with separate inputs for variants where available. Save keeps the popup open. Close it with **×**, Escape or a click outside. In Fixtures, Save updates the catalog. In the live catalog, Save draft records the intended changes in Meridian for review.
+
 Use **View** to open a listing on either storefront in a new tab. When a listing sold before it was copied, use **Ignore** in its row or open its details to confirm the sale if stock does not show it as sold out. Use **Match → Ignored** to find and restore these listings. A matched pair returns to the normal catalog.
 
 ## Matching and updates
@@ -17,3 +19,5 @@ Use **Fixtures** for execution. The update transaction rechecks listing versions
 The development poll checks recent paid Shopify orders and Etsy receipts on a 15-minute interval. Poll checkpoints and notices live in PostgreSQL. The order or transaction line ID deduplicates each notice. A sale and the current observed stock are separate facts. Where the platform reports a variant quantity, the notice shows it alongside listing availability. Pair and bundle labels require a component-stock check. The poll writes only to the development database. Use **Check sales** for an immediate read, or **Simulate matched sales** in Fixtures to exercise the zero-stock and still-in-stock cases.
 
 Etsy catalog access uses the existing read-only development grant. Existing grants require **Connections → Reconnect Etsy** to authorize the additional read-only `transactions_r` scope for receipt polling. Shopify uses `read_orders`. In-app notifications are the development destination. External delivery requires an authorized channel and recipient.
+
+The storefront badges use Etsy’s site favicon and the Shopify bag icon from Simple Icons.

@@ -1,5 +1,7 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
+  import QuickEdit from '$lib/components/shuttle/QuickEdit.svelte';
+  import StoreBadge from '$lib/components/shuttle/StoreBadge.svelte';
   import RowMenu from '$lib/components/shuttle/RowMenu.svelte';
   import DescriptionDiff from '$lib/components/shuttle/DescriptionDiff.svelte';
   import type { PageProps } from './$types';
@@ -42,6 +44,26 @@
     selected = [];
     node.showModal();
     return { destroy: () => node.close() };
+  }
+  function openQuickEdit(node: HTMLDialogElement) {
+    const dialog = openReview(node);
+    let outsidePress = false;
+    function isOutside(event: MouseEvent) {
+      if (event.target !== node) return false;
+      const bounds = node.getBoundingClientRect();
+      return event.clientX < bounds.left || event.clientX >= bounds.right || event.clientY < bounds.top || event.clientY >= bounds.bottom;
+    }
+    function pointerDown(event: PointerEvent) { outsidePress = isOutside(event); }
+    function closeOutside(event: MouseEvent) {
+      if (outsidePress && isOutside(event)) void goto(link(), { noScroll: true });
+    }
+    node.addEventListener('pointerdown', pointerDown);
+    node.addEventListener('click', closeOutside);
+    return { destroy() {
+      node.removeEventListener('pointerdown', pointerDown);
+      node.removeEventListener('click', closeOutside);
+      dialog.destroy();
+    } };
   }
   function closeMenu(event: MouseEvent & { currentTarget: HTMLAnchorElement }) {
     event.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover();
@@ -114,9 +136,15 @@
                 </td>
               {/each}
               <td><span class="match" class:matched={row.status === 'matched'} class:review={row.status === 'review' && !row.ignored}>{row.ignored ? 'Ignored' : statuses[row.status]}</span>
+                <div class="badges">
+                  {#if row.etsy}<StoreBadge side="ETSY" />{/if}
+                  {#if row.etsy && row.shopify}<span aria-hidden="true">+</span>{/if}
+                  {#if row.shopify}<StoreBadge side="SHOPIFY" />{/if}
+                </div>
                 {#if row.shopify && row.etsy}<small title={row.shopify.variantCount + ' Shopify / ' + row.etsy.variantCount + ' Etsy variants'}>{row.shopify.variantCount || '—'} / {row.etsy.variantCount || '—'} variants</small>{/if}
               </td>
               <td><div class="row-actions">
+                <a class="btn-outline" href={link({ item: row.id, pane: 'quick-edit' })} data-sveltekit-noscroll>Quick Edit</a>
                 {#if row.shopify && row.etsy}
                   <a class="btn-outline" href={link({ item: row.id, pane: 'diff', direction: data.view === 'shopify' ? 'SHOPIFY_TO_ETSY' : 'ETSY_TO_SHOPIFY' })}>Diff</a>
                   <RowMenu id={'update-' + row.id} label="Update">
@@ -152,7 +180,19 @@
     </footer>
   </section>
 
-  {#if data.selected && data.pane}
+  {#if data.selected && data.pane === 'quick-edit' && data.quickListings.length}
+    <dialog class="dialog quick-dialog" use:openQuickEdit oncancel={(event) => { event.preventDefault(); void goto(link(), { noScroll: true }); }} aria-labelledby="quick-edit-title">
+      <header>
+        <div><h2 id="quick-edit-title">Quick Edit</h2><p>{(data.selected.shopify ?? data.selected.etsy)?.fields.title}</p></div>
+        <a class="btn-outline dismiss" href={link()} aria-label="Close quick edit" data-sveltekit-noscroll><span aria-hidden="true"></span></a>
+      </header>
+      {#if form?.message}<p class="error" role="alert">{form.message}</p>{/if}
+      {#key data.quickRevision + data.quickSaved}
+        <QuickEdit action={action('quickEdit')} item={data.selected.id} revision={data.quickRevision} listings={data.quickListings}
+          draft={data.quickDraft} stale={data.quickDraftStale} live={data.live} saved={data.quickSaved} />
+      {/key}
+    </dialog>
+  {:else if data.selected && data.pane}
     {@const row = data.selected}
     <dialog class="dialog" use:openReview oncancel={(event) => { event.preventDefault(); void goto(link()); }} aria-labelledby="dialog-title">
         <header><div><p class="context">{data.pane === 'details' ? row.ignored ? 'Ignored' : statuses[row.status] : sourceName + ' → ' + targetName}</p>
@@ -458,6 +498,7 @@
   .match { color: var(--secondary); font-size: .86rem; font-weight: 650; white-space: nowrap; }
   .match.matched { color: #a9d7b9; }
   .match.review { color: #eec58e; }
+  .badges { display: flex; align-items: center; gap: .38rem; margin-top: .25rem; color: var(--muted); font-size: .8rem; }
   .row-actions, .connection-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; }
   .row-actions { min-width: 224px; }
   .mode { display: inline-block; font-size: .825rem; border: 1px solid var(--line); color: var(--secondary); border-radius: 6px; padding: .24rem .55rem; }
@@ -474,6 +515,11 @@
     margin: auto;
     box-shadow: 0 10px 50px #0007;
   }
+  .quick-dialog { width: min(calc(100% - 2rem), 630px); }
+  .dismiss { min-width: 2.15rem; display: grid; place-items: center; flex: none; }
+  .dismiss span { position: relative; width: .9rem; height: .9rem; }
+  .dismiss span::before, .dismiss span::after { content: ''; position: absolute; top: .4rem; left: 0; width: .9rem; height: 1.5px; background: currentColor; transform: rotate(45deg); }
+  .dismiss span::after { transform: rotate(-45deg); }
   .dialog header { display: flex; align-items: start; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
   .context { font-size: .8125rem; margin-bottom: .3rem; }
   .dialog header p:last-child { color: var(--secondary); margin-top: .45rem; }

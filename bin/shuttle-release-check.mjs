@@ -51,6 +51,20 @@ export async function checkRelease(db, revision) {
     if (!checked.ok || !(await checked.text()).includes('Fixture updated')) throw new Error('Fixture notification did not persist');
     const receipt = await db.shuttlePreview.findFirstOrThrow({ where: { workspace, id } });
     if (!receipt.appliedAt || !receipt.readAt) throw new Error('Fixture receipt was incomplete');
+    const pair = await db.shuttleFixture.findMany({ where: { workspace, key: { in: ['S101', 'E201'] } } });
+    const revisionForEdit = JSON.stringify(['SHOPIFY', 'ETSY'].map(side => {
+      const listing = pair.find(item => item.side === side);
+      return [side, listing.key, listing.version];
+    }));
+    const quick = await request('/shuttle?/quickEdit&mode=fixture', {
+      item: 'S101', revision: revisionForEdit, 'SHOPIFY:quantity:total': '8', 'ETSY:status': 'inactive'
+    });
+    const quickLocation = expectRedirect(quick);
+    if (quickLocation.searchParams.get('saved') !== 'quick-edit') throw new Error('Quick Edit did not save');
+    const saved = await db.shuttleFixture.findMany({ where: { workspace, key: { in: ['S101', 'E201'] } } });
+    if (saved.find(item => item.side === 'SHOPIFY')?.fields.inventory !== 8 ||
+        saved.find(item => item.side === 'ETSY')?.fields._transfer?.state !== 'inactive') throw new Error('Quick Edit did not persist both storefronts');
+    console.log('Quick Edit fixture saved for both storefronts');
     const grant = await db.shuttleEtsyConnection.findUnique({ where: { id: 'development' }, select: { connectedAt: true } });
     if (grant) {
       const snapshots = await db.shuttleCatalogRun.findMany({ where: { importedAt: { not: null } } });
@@ -60,6 +74,24 @@ export async function checkRelease(db, revision) {
         if (!report.ok || !statement) throw new Error('Signed-in live catalog did not load');
         const counts = await db.shuttleCatalogItem.groupBy({ by: ['side'], _count: { key: true } });
         console.log('Live catalog workspace', JSON.stringify({ counts, matches: Number(statement[1]), review: Number(statement[2]), entries: Number(statement[3]) }));
+        const listing = await db.shuttleCatalogItem.findFirst({ where: { side: 'SHOPIFY' }, orderBy: { key: 'asc' } });
+        if (listing) {
+          const edit = await request('/shuttle?' + new URLSearchParams({ mode: 'live', pane: 'quick-edit', item: listing.key }));
+          const encoded = (await edit.text()).match(/name="revision" value="([^"]+)"/)?.[1];
+          if (!edit.ok || !encoded) throw new Error('Live Quick Edit did not load');
+          const revision = encoded.replace(/&quot;|&#34;/g, '"').replace(/&amp;/g, '&');
+          const scope = 'live/' + workspace;
+          const status = listing.snapshot.state === 'draft' ? 'inactive' : 'draft';
+          try {
+            const submitted = await request('/shuttle?/quickEdit&mode=live', { item: listing.key, revision, 'SHOPIFY:status': status });
+            expectRedirect(submitted);
+            const draft = await db.shuttleQuickEdit.findUnique({ where: { workspace_item: { workspace: scope, item: listing.key } } });
+            if (!draft?.changes.some(change => change.side === 'SHOPIFY' && change.status === status)) throw new Error('Live Quick Edit draft did not persist');
+            console.log('Live Quick Edit draft saved in Meridian');
+          } finally {
+            await db.shuttleQuickEdit.deleteMany({ where: { workspace: scope, item: listing.key } });
+          }
+        }
       }
       try {
         let check = await db.shuttleEtsyCheck.findFirst({ where: { id: 'development', connectedAt: grant.connectedAt } });
