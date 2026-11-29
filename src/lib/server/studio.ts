@@ -5,6 +5,7 @@ import { createStagedUpload, uploadToStagedTarget, createFileAndWait } from './s
 import { generateImage, type ImageModel, type ImageSize } from './gemini';
 
 export type AntlerCount = 'one' | 'pair' | 'set';
+export type Subject = 'antler' | 'chew';
 
 // What the studio page needs to know about a generated image (never the bytes)
 export const GENERATED_SELECT = {
@@ -86,16 +87,74 @@ const BUILT_IN = [
   }
 ];
 
+// Dog chews are cut pieces, not whole sheds, and they're sold by size. The listing photos are
+// mostly piles on a table, often with price stickers and a tape measure, so those get ignored.
+const CHEW_FIDELITY = `Use the reference photo as the only source for the chews. Reproduce {chews} exactly as photographed: the same shapes and cut style, the same lengths and thickness, the same saw-cut ends and exposed marrow, and the same colour, texture, cracks and staining.
+
+What this listing sells: {chew}
+
+${WEAR}
+
+Keep their real-world size. Next to the dog and everything else in the scene they must look exactly as big as they really are: never enlarged into props, never shrunk into toys. Do not add, remove, duplicate or reshape any piece, and do not cut new pieces from them. Ignore everything in the reference photo that isn't a chew: price stickers, numbers, labels, tape measures, hands and the backdrop.`;
+
+const CHEW_FINISH = `Photorealistic lifestyle photo for a pet shop listing. Natural light that matches the scene, physically correct contact shadows, gentle depth of field. No people, no hands, no text, no logos, no price tags, no watermarks. The chews are the clear subject of the frame. Any dog is a healthy, calm, real-looking dog that never covers most of a chew.`;
+
+function chewScene(text: string) {
+  return `Create a new photograph of the antler dog chews from the reference photo ${text}\n\n${CHEW_FIDELITY}\n\n${CHEW_FINISH}`;
+}
+
+const BUILT_IN_CHEWS = [
+  {
+    name: 'Dog with a chew',
+    description: 'A dog sized to the chew, gnawing one end on a living room rug',
+    prompt: chewScene('with {dog} lying on a living room rug, holding one chew between its front paws and gnawing on one end. Its mouth and paws cover only that end, so the rest of the chew stays clearly visible. Any other chews from the photo rest on the rug in front of it. Soft window daylight, a sofa and a basket of dog toys softly out of focus. A real family home.')
+  },
+  {
+    name: 'By the food bowl',
+    description: 'Kitchen floor beside a steel dog bowl and a leash',
+    prompt: chewScene('resting on a wooden kitchen floor beside a stainless steel dog bowl, with a leather leash coiled nearby. Plain daylight, the lower cabinets of an ordinary lived-in kitchen softly out of focus. Low camera angle, close to the floor.')
+  },
+  {
+    name: 'Dog bed',
+    description: 'On a plush dog bed, the dog asleep beside them',
+    prompt: chewScene('resting on a soft, well-used plush dog bed, with {dog} asleep and curled up at the other end of the bed, a little out of focus. Warm afternoon light from a nearby window.')
+  },
+  {
+    name: 'Backyard grass',
+    description: 'On short grass, the dog waiting a few steps back',
+    prompt: chewScene('resting on short green lawn grass on a sunny day, with {dog} sitting a few steps behind them, looking at the chews, softly out of focus. A wooden fence and garden in the far background.')
+  },
+  {
+    name: 'Gift bag',
+    description: 'Spilling from a kraft paper bag with twine and a collar',
+    prompt: chewScene('spilling out of a small kraft paper gift bag tied with twine, on a rustic wood table, with a leather dog collar and a sprig of evergreen beside them. Understated holiday gift photo, warm light.')
+  },
+  {
+    name: 'Cut ends close-up',
+    description: 'Close shot on a dark board showing the sawn ends and marrow',
+    prompt: chewScene('arranged on a dark wooden board and photographed up close from a low angle, so the flat saw-cut ends and the porous marrow inside are sharp and easy to see. Soft side light that brings out the texture. Shallow depth of field.')
+  },
+  {
+    name: 'Chew studio',
+    description: 'Seamless off-white backdrop, pieces spaced out, for listings',
+    prompt: chewScene('on a seamless warm off-white studio backdrop, with a little space between the pieces, lit with large soft lights from above and the side, soft natural shadows under them. Simple, clean e-commerce product shot with nothing else in frame.')
+  }
+];
+
 export async function listPresets() {
   // seeds any built-in that isn't stored yet, so scenes added later show up too
-  const stored = await db.scenePreset.findMany({ where: { builtIn: true }, select: { name: true } });
-  const missing = BUILT_IN.filter((p) => !stored.some((s) => s.name === p.name));
+  const stored = await db.scenePreset.findMany({ where: { builtIn: true }, select: { name: true, kind: true } });
+  const builtIns = [
+    ...BUILT_IN.map((p) => ({ ...p, kind: 'antler' })),
+    ...BUILT_IN_CHEWS.map((p) => ({ ...p, kind: 'chew' }))
+  ];
+  const missing = builtIns.filter((p) => !stored.some((s) => s.name === p.name && s.kind === p.kind));
   if (missing.length) await db.scenePreset.createMany({ data: missing.map((p) => ({ ...p, builtIn: true })) });
 
   return db.scenePreset.findMany({
     where: { archivedAt: null },
     orderBy: [{ builtIn: 'desc' }, { createdAt: 'asc' }],
-    select: { id: true, name: true, description: true, prompt: true, builtIn: true, createdAt: true }
+    select: { id: true, name: true, description: true, prompt: true, kind: true, builtIn: true, createdAt: true }
   });
 }
 
@@ -105,10 +164,78 @@ const COUNT_PHRASES: Record<AntlerCount, string> = {
   set: 'every antler in the set (the same number of antlers as the photo, no more and no fewer)'
 };
 
+const CHEW_COUNT_PHRASES: Record<AntlerCount, string> = {
+  one: 'the single chew (exactly one piece, no more)',
+  pair: 'both chews (exactly two pieces, no more and no fewer)',
+  set: 'every chew in the pack (the same number of pieces as the photo, no more and no fewer)'
+};
+
 export function guessCount(title: string): AntlerCount {
   if (/\b(\d+)[- ]?(pack|pc|pcs|pieces)\b|\bset of\b|\bbundle\b/i.test(title)) return 'set';
   if (/\bpair\b|\bmatching\b|\bset\b/i.test(title)) return 'pair';
   return 'one';
+}
+
+export function guessSubject(product: { title: string; productType: string; tags: string[] }): Subject {
+  if (/dog chew/i.test(product.productType)) return 'chew';
+  const text = `${product.title} ${product.tags.join(' ')}`;
+  return /\b(dog|pet)\b.*\b(chews?|treats?)\b|\bchews?\b/i.test(text) ? 'chew' : 'antler';
+}
+
+// Size names straight from the listings: "4-Pack LG A+ Moose", "XXL Base (3Lbs-A/B)", "L - Flat (Grade C)"
+type ChewSize = 'small' | 'medium' | 'large' | 'xl' | 'xxl';
+
+function chewSize(text: string): ChewSize | null {
+  // "Small - Large" in a title is the range the listing covers, not a size
+  if (/\b(small|medium|large|S|M|L)\s*(-|–|to)\s*(medium|large|X*L)\b/i.test(text)) return null;
+  if (/\bsuper chewer|\bpower chewer|\baggressive chewer/i.test(text)) return 'xl';
+  if (/\bX{2,3}L\b|\bX{2,3}-?large\b/i.test(text)) return 'xxl';
+  if (/\bXL\b|\bXLG\b|\bx-?large\b|\bextra large\b/i.test(text)) return 'xl';
+  if (/\bL\b|\bLG\b|\blarge\b/i.test(text)) return 'large';
+  if (/\bM\b|\bMD\b|\bmedium\b/i.test(text)) return 'medium';
+  if (/\bS\b|\bSM\b|\bsmall\b/i.test(text)) return 'small';
+  return null;
+}
+
+const DOGS: Record<ChewSize, string> = {
+  small: 'a small dog such as a Jack Russell terrier or a dachshund',
+  medium: 'a medium-sized dog such as a border collie or a spaniel',
+  large: 'a large dog such as a Labrador or a golden retriever',
+  xl: 'a big, strong dog such as a German shepherd or a husky',
+  xxl: 'a very large, powerful dog such as a Bernese mountain dog or a Rottweiler'
+};
+
+const SIZE_LABELS: Record<ChewSize, string> = {
+  small: 'small, for small dogs',
+  medium: 'medium, for medium dogs',
+  large: 'large, for large dogs',
+  xl: 'extra large, for big, strong chewers',
+  xxl: 'XXL, heavy pieces for the biggest, most powerful chewers'
+};
+
+function chewCuts(text: string) {
+  const cuts: string[] = [];
+  if (/\bsplit/i.test(text)) cuts.push('split lengthwise, so one flat face shows the porous honeycomb marrow');
+  if (/\bflat\b|\bpaddle/i.test(text)) cuts.push('flat slabs cut from a moose antler paddle, with smooth outer faces and sawn edges');
+  if (/\bfork/i.test(text)) cuts.push('Y-shaped forks cut where a tine branches off the beam, every end sawn flat');
+  if (/\bbases?\b/i.test(text)) cuts.push('heavy base sections with the knobbly burr at one end and a flat saw cut at the other');
+  if (/\b(whole|entire)\b/i.test(text)) cuts.push('whole antlers, not cut into pieces');
+  if (/\btips?\b/i.test(text)) cuts.push('tine tips with one sawn end and one natural point');
+  return cuts.length ? cuts.join('; ') : 'sections of antler with flat saw-cut ends that show the pale, porous marrow core';
+}
+
+function chewSpecies(text: string) {
+  const found = ['moose', 'elk', 'deer'].filter((s) => new RegExp(`\\b${s}\\b`, 'i').test(text));
+  return found.length ? found.join(' and ') : 'naturally shed';
+}
+
+// The variant says more than the title on mixed listings, so it wins when one is picked
+export function chewDetails(title: string, variant?: string | null) {
+  const text = variant?.trim() || title;
+  const size = chewSize(text) ?? chewSize(title);
+  const detail = `${chewSpecies(`${text} ${title}`)} antler dog chews${size ? `, ${SIZE_LABELS[size]}` : ''}: ${chewCuts(text)}.`;
+  const dog = size ? DOGS[size] : 'a dog whose size suits the chews, such as a Labrador';
+  return { detail, dog };
 }
 
 // Amend mode: change an existing listing photo instead of building a new scene around the antler
@@ -116,10 +243,17 @@ export function editPrompt(instruction: string) {
   return `Edit the first reference photo. Make this change and nothing else:\n${instruction.trim()}\n\nKeep everything the change doesn't mention as it is in the photo: the framing, the background, the lighting and every object in it.\n\nThe antler must stay exactly as photographed unless the change is about the antler itself. Reproduce {antlers} with the same silhouette, the same number, length and curvature of every tine, the same burr, and the same colour, texture, cracks, chips and staining. Do not add, remove, duplicate, mirror or reshape any antler or tine.\n\n${WEAR}\n\nPhotorealistic. No text, no logos, no watermarks.`;
 }
 
-export function buildPrompt(prompt: string, count: AntlerCount, extraReferences: number) {
-  let text = prompt.replaceAll('{antlers}', COUNT_PHRASES[count]);
+export function buildPrompt(
+  prompt: string,
+  count: AntlerCount,
+  extraReferences: number,
+  chew?: { detail: string; dog: string }
+) {
+  let text = prompt.replaceAll('{antlers}', COUNT_PHRASES[count]).replaceAll('{chews}', CHEW_COUNT_PHRASES[count]);
+  if (chew) text = text.replaceAll('{chew}', chew.detail).replaceAll('{dog}', chew.dog);
   if (extraReferences > 0) {
-    text += `\n\nThe first image is the main reference. The other ${extraReferences === 1 ? 'image shows' : `${extraReferences} images show`} the same antler from other angles; use them only to get its shape and texture right.`;
+    const thing = chew ? 'chews' : 'antler';
+    text += `\n\nThe first image is the main reference. The other ${extraReferences === 1 ? 'image shows' : `${extraReferences} images show`} the same ${thing} from other angles; use them only to get the shape and texture right.`;
   }
   return text;
 }
@@ -143,6 +277,9 @@ export async function loadProduct(productId: string) {
         id
         title
         handle
+        productType
+        tags
+        variants(first: 100) { nodes { title } }
         media(first: 50) {
           nodes {
             id
@@ -163,7 +300,19 @@ export async function loadProduct(productId: string) {
     .filter((m: any) => m.mediaContentType === 'IMAGE' && m.image)
     .map((m: any) => ({ id: m.id, alt: m.alt, url: m.image.url, width: m.image.width, height: m.image.height }));
 
-  return { id: product.id as string, title: product.title as string, handle: product.handle as string, media };
+  const variants: string[] = product.variants.nodes
+    .map((v: { title: string }) => v.title)
+    .filter((t: string) => t !== 'Default Title');
+
+  return {
+    id: product.id as string,
+    title: product.title as string,
+    handle: product.handle as string,
+    productType: (product.productType ?? '') as string,
+    tags: (product.tags ?? []) as string[],
+    variants,
+    media
+  };
 }
 
 async function fetchReference(url: string) {
@@ -179,6 +328,8 @@ export async function generateScene(opts: {
   presetName: string;
   prompt: string;
   count: AntlerCount;
+  subject: Subject;
+  variant?: string | null;
   model: ImageModel;
   imageSize: ImageSize;
   aspectRatio: string;
@@ -187,6 +338,7 @@ export async function generateScene(opts: {
 
   const product = await loadProduct(opts.productId);
   if (!product) throw new Error('Product not found');
+  const chew = opts.subject === 'chew' ? chewDetails(product.title, opts.variant) : undefined;
 
   // Main photo first, then up to five other angles as extra references
   const sources = opts.sourceMediaIds
@@ -195,7 +347,7 @@ export async function generateScene(opts: {
     .slice(0, 6);
   if (sources.length === 0) throw new Error('Pick a photo to generate from');
 
-  const prompt = buildPrompt(opts.prompt, opts.count, sources.length - 1);
+  const prompt = buildPrompt(opts.prompt, opts.count, sources.length - 1, chew);
   const images = await Promise.all(sources.map((m) => fetchReference(m.url)));
   const out = await generateImage({
     apiKey: env.GEMINI_API_KEY,

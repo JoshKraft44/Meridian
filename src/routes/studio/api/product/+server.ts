@@ -1,7 +1,7 @@
 import type { RequestHandler } from './$types';
 import { json, error } from '@sveltejs/kit';
 import { db } from '$lib/db';
-import { GENERATED_SELECT, guessCount, listPresets, loadProduct } from '$lib/server/studio';
+import { GENERATED_SELECT, guessCount, guessSubject, listPresets, loadProduct } from '$lib/server/studio';
 
 export const GET: RequestHandler = async ({ url, locals }) => {
   if (!locals.user) error(401, 'Unauthorized');
@@ -26,5 +26,5 @@ export const GET: RequestHandler = async ({ url, locals }) => {
     })
   ]);
 
-  return json({ product, presets, generated, defaultCount: guessCount(product.title) });
+  return json({ product, presets, generated, defaultCount: guessCount(product.title), defaultSubject: guessSubject(product) });
 };

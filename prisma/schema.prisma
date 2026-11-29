@@ -428,6 +428,8 @@ model ScenePreset {
   name        String
   description String
   prompt      String
+  // "antler" scenes or "chew" scenes for dog chew listings
+  kind        String    @default("antler")
   builtIn     Boolean   @default(false)
   archivedAt  DateTime?
   createdAt   DateTime  @default(now())

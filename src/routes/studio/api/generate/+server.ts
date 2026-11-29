@@ -1,6 +1,6 @@
 import type { RequestHandler } from './$types';
 import { json, error } from '@sveltejs/kit';
-import { editPrompt, generateScene, type AntlerCount } from '$lib/server/studio';
+import { editPrompt, generateScene, type AntlerCount, type Subject } from '$lib/server/studio';
 import { IMAGE_MODELS, sizeFor, type ImageModel } from '$lib/server/gemini';
 
 const COUNTS: AntlerCount[] = ['one', 'pair', 'set'];
@@ -26,6 +26,8 @@ export const POST: RequestHandler = async ({ request, locals }) => {
       presetName: editing ? 'Photo edit' : String(body.presetName ?? 'Custom'),
       prompt,
       count: COUNTS.includes(body.count) ? body.count : 'one',
+      subject: (body.subject === 'chew' ? 'chew' : 'antler') as Subject,
+      variant: typeof body.variant === 'string' ? body.variant : null,
       model,
       imageSize: sizeFor(model, body.imageSize),
       aspectRatio: RATIOS.includes(body.aspectRatio) ? body.aspectRatio : '4:5'
