@@ -464,7 +464,7 @@
   th:last-child, td:last-child { padding-right: 1.1rem; }
   tbody tr:nth-child(even) { background: #222326; }
   tbody tr:hover { background: #292a2e; }
-  .listing { width: 36%; min-width: 230px; }
+  .listing { width: 33%; min-width: 230px; }
   .identity { display: flex; align-items: center; gap: .75rem; }
   .identity span:last-child { min-width: 0; }
   .identity strong {
@@ -500,7 +500,7 @@
   .match.review { color: #eec58e; }
   .badges { display: flex; align-items: center; gap: .38rem; margin-top: .25rem; color: var(--muted); font-size: .8rem; }
   .row-actions, .connection-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; }
-  .row-actions { min-width: 224px; }
+  .row-actions { min-width: 18rem; }
   .mode { display: inline-block; font-size: .825rem; border: 1px solid var(--line); color: var(--secondary); border-radius: 6px; padding: .24rem .55rem; }
   .empty { margin: 0; padding: 1rem; color: var(--muted); }
 
