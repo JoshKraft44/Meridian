@@ -1,10 +1,10 @@
 import { error, fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
 import { db } from '$lib/db';
-import { differences, transferPlan, variantPairs, type Direction, type Difference, type Listing, type Side } from '$lib/shuttle/catalog';
+import { differences, isSoldOut, transferPlan, variantPairs, type Direction, type Difference, type Listing, type Side } from '$lib/shuttle/catalog';
 import { allowedTarget, hostedDevelopment } from '$lib/server/shuttle/target.mjs';
 import { applyPreview, applyTransfer, confirmPair, createPreview, createTransfer, FixtureError, liveWorkspaceView,
-  matchWorkspace, readNotice, unlinkPair, workspaceView } from '$lib/server/shuttle/workspace';
+  ignoreListing, matchWorkspace, readNotice, restoreListing, unlinkPair, workspaceView } from '$lib/server/shuttle/workspace';
 import { verifyDevelopmentEtsy } from '$lib/server/shuttle/etsy';
 import { importCatalog } from '$lib/server/shuttle/import';
 import { pollSales, sampleSale } from '$lib/server/shuttle/sales';
@@ -46,11 +46,17 @@ export const load: PageServerLoad = async event => {
   const fixtures = live ? null : await workspaceView(name);
   const { etsy, shopify, rows } = fixtures ?? await liveWorkspaceView(name);
   const paired = new Set(rows.flatMap(row => row.target ? [row.target.key] : []));
+  const ignored = new Set((await db.shuttleIgnoredListing.findMany({ where: { workspace: scope }, select: { side: true, key: true } })).map(item => item.side + '/' + item.key));
   const entries = [
     ...rows.map(row => ({ id: row.item.key, shopify: row.item, etsy: row.target, status: row.status, reason: row.reason, candidates: row.candidates })),
     ...etsy.filter(item => !paired.has(item.key)).map(item => ({ id: 'etsy-' + item.key, shopify: null, etsy: item, status: 'unmatched' as const,
       reason: 'No confirmed Shopify match', candidates: rows.filter(r => r.candidates.includes(item.key)).map(r => r.item.key) }))
-  ];
+  ].map(row => {
+    const item = row.shopify ?? row.etsy!;
+    const canIgnore = row.status !== 'matched' && isSoldOut(item);
+    return { ...row, canIgnore, ignored: row.status !== 'matched' && ignored.has(item.side + '/' + item.key) };
+  });
+  const activeEntries = entries.filter(row => !row.ignored);
   const query = (params.get('q') ?? '').trim().slice(0, 160);
   const view = params.get('store') ?? 'all', match = params.get('status') ?? 'all', state = params.get('state') ?? 'all';
   const sort = params.get('sort') ?? 'title', group = params.get('group') ?? '';
@@ -61,7 +67,7 @@ export const load: PageServerLoad = async event => {
   const groups = [...new Set(entries.flatMap(r => applicable(r).flatMap(f => f.groups ?? [])))].sort();
   const filtered = entries.filter(row => {
     const items = applicable(row);
-    return items.length && (match === 'all' || row.status === match) &&
+    return items.length && (match === 'ignored' ? row.ignored : !row.ignored && (match === 'all' || row.status === match)) &&
       (state === 'all' || items.some(item => stockState(item) === state)) &&
       (!group || items.some(f => f.groups?.includes(group))) &&
       (!query || items.some(item => [item.key, item.fields.title, item.url ?? '', ...item.skus].some(v => v.toLowerCase().includes(query.toLowerCase())))) &&
@@ -103,7 +109,7 @@ export const load: PageServerLoad = async event => {
   const requestedProfile = params.get('profile') ?? '';
   const chosenProfile = destinationProfiles.some(([id]) => id === requestedProfile) ? requestedProfile : undefined;
   return {
-    destinationProfiles, chosenProfile, entries: filtered.slice((page - 1) * pageSize, page * pageSize), matched: paired.size, reviewCount: entries.filter(r => r.status === 'review').length, total: entries.length, filtered: filtered.length,
+    destinationProfiles, chosenProfile, entries: filtered.slice((page - 1) * pageSize, page * pageSize), matched: paired.size, reviewCount: activeEntries.filter(r => r.status === 'review').length, total: activeEntries.length, filtered: filtered.length,
     selected, query, view, match, state, group, groups, sort, discrepancy, changed, page, pageCount, live, hosted, connected: !!grant,
     direction, source, target, diff, expected, pane: params.get('pane'), options: options.map(i => ({ key: i.key, title: i.fields.title })),
     lastCheck: lastCheck ? { checkedAt: lastCheck.checkedAt.toISOString(), report: lastCheck.report } : null,
@@ -142,6 +148,14 @@ export const actions: Actions = {
   unlink: action(async (name, data, url) => {
     await unlinkPair(matchWorkspace(name, isLive(url, name)), String(data.get('item')));
     location(url, { status: 'all', pane: '', item: '' });
+  }),
+  ignore: action(async (name, data, url) => {
+    await ignoreListing(matchWorkspace(name, isLive(url, name)), listingSide(data), String(data.get('key')), data.get('confirmedSold') === 'on');
+    location(url, { pane: '', item: '' });
+  }),
+  restore: action(async (name, data, url) => {
+    await restoreListing(matchWorkspace(name, isLive(url, name)), listingSide(data), String(data.get('key')));
+    location(url, { pane: '', item: '' });
   }),
   preview: action(async (name, data, url) => {
     const item = String(data.get('item')), direction = String(data.get('direction')) as Direction;

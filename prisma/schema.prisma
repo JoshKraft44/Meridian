@@ -589,3 +589,12 @@ model ShuttleSalePoll {
   lease     String?
   message   String?
 }
+
+model ShuttleIgnoredListing {
+  workspace String
+  side      Platform
+  key       String
+  ignoredAt DateTime @default(now())
+
+  @@id([workspace, side, key])
+}

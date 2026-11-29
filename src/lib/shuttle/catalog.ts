@@ -1,3 +1,5 @@
+import { readDescription, toShopifyDescription } from './descriptions';
+
 export type Side = 'SHOPIFY' | 'ETSY';
 export type Direction = 'SHOPIFY_TO_ETSY' | 'ETSY_TO_SHOPIFY';
 export type Weight = { value: number; unit: 'g' | 'oz' | 'kg' | 'lb' };
@@ -33,6 +35,10 @@ export type Listing = {
   shippingNote?: string;
 
 };
+export function isSoldOut(listing: Listing) {
+  return listing.state === 'sold_out' || (listing.fields.inventory != null && listing.fields.inventory <= 0);
+}
+
 export type Match = {
   item: Listing; target: Listing | null; candidates: string[];
   status: 'matched' | 'review' | 'unmatched'; reason: string;
@@ -130,14 +136,6 @@ export type Difference = { key: FieldKey; label: string; before: Fields[FieldKey
 const inGrams = { g: 1, kg: 1000, oz: 28.349523125, lb: 453.59237 };
 const round = (value: number) => Math.round(value * 10000) / 10000;
 const inCm = (d: Size) => [d.length, d.width, d.height].map(v => v * (d.unit === 'in' ? 2.54 : 1));
-export function plainDescription(value: string) {
-  const text = value.trim().replace(/\r\n/g, '\n')
-    .replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>\s*<p>/gi, '\n\n')
-    .replace(/^<p>|<\/p>$/gi, '').replace(/&(amp|quot|apos|lt|gt|nbsp|#39);/gi, entity =>
-      ({ '&amp;': '&', '&quot;': '"', '&apos;': "'", '&lt;': '<', '&gt;': '>', '&nbsp;': ' ', '&#39;': "'" })[entity.toLowerCase()] ?? entity);
-  return /<[^>]+>|&(?:#\w+|[a-z]+);/i.test(text) ? null : text.trim();
-}
-
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const profiles: Record<string, string> = { 'shopify-standard': 'etsy-standard', 'etsy-standard': 'shopify-standard' };
 
@@ -191,10 +189,14 @@ export function differences(source: Listing, target: Listing): Difference[] {
         break;
       }
       case 'description': {
-        const a = plainDescription(source.fields.description), b = plainDescription(target.fields.description);
-        if (a !== null && b !== null && a === b) continue;
-        if (a === null || b === null) reason = 'Rich text needs review before replacing or converting it.';
-        else if (target.side === 'ETSY') after = a;
+        if (from === before) continue;
+        const a = readDescription(source.fields.description, source.side);
+        const b = readDescription(target.fields.description, target.side);
+        if (a.words === b.words && !a.rich && !b.rich) continue;
+        if (a.rich || b.rich) reason = a.words === b.words
+          ? 'The wording matches. Links or formatting need review.'
+          : 'Review links and formatting before replacing this description.';
+        else after = target.side === 'SHOPIFY' ? toShopifyDescription(a.text) : a.text;
         break;
       }
       case 'variations': {
@@ -239,12 +241,12 @@ export function displayValue(value: Fields[FieldKey]): string {
 
 export function transferPlan(source: Listing, destinationProfile?: string) {
   const { title, description, price, tags, weight, dimensions, shippingProfile } = source.fields;
-  const plain = plainDescription(description);
+  const copy = readDescription(description, source.side);
   const destination = source.side === 'SHOPIFY' ? 'ETSY' : 'SHOPIFY';
   const blockers: string[] = [];
   const review: string[] = [];
   if (!title.trim() || (destination === 'ETSY' && [...title].length > 140)) blockers.push('Choose a destination-compatible title.');
-  if (!plain) blockers.push('Provide a plain-text destination description.');
+  if (!copy.text || copy.rich) blockers.push('Provide a plain-text destination description.');
   if (!price || price.currency !== 'CAD' || source.variantCount !== 1) blockers.push('A single variant with a CAD price is required.');
   if (destination === 'ETSY' && (tags.length > 13 || tags.some(t => [...t].length > 20))) blockers.push('Reduce tags to Etsy’s limits.');
   const profile = destinationProfile || (shippingProfile ? profiles[shippingProfile] ?? null : null);
@@ -253,7 +255,7 @@ export function transferPlan(source: Listing, destinationProfile?: string) {
   if (source.fields.images.length) review.push('Review image rights and media mapping before live transfer.');
   if (dimensions) review.push('Dimensions are copied as data. Carrier-calculated shipping needs separate configuration.');
   const fields: Fields = {
-    title, description: destination === 'ETSY' ? plain ?? description : description, price: price ?? null, tags, weight, dimensions, shippingProfile: profile,
+    title, description: destination === 'SHOPIFY' ? toShopifyDescription(copy.text) : copy.text, price: price ?? null, tags, weight, dimensions, shippingProfile: profile,
     inventory: 0, variations: [], images: [...source.fields.images]
   };
   return { fields, blockers, review, destination };

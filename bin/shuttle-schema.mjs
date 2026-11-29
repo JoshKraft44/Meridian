@@ -12,7 +12,7 @@ try {
   const [target] = await db.$queryRaw`SELECT to_regclass('"Settings"') IS NOT NULL AS baseline, ssl, version FROM pg_stat_ssl WHERE pid=pg_backend_pid()`;
   if (!target?.baseline) throw new Error('Expected the existing Meridian development database');
   console.log('Development database TLS:', target.ssl ? target.version : 'unavailable');
-  for (const name of ['20261128000000_shuttle_fixtures', '20261128010000_shuttle_etsy_check', '20261128020000_shuttle_catalog']) {
+  for (const name of ['20261128000000_shuttle_fixtures', '20261128010000_shuttle_etsy_check', '20261128020000_shuttle_catalog', '20261129000000_shuttle_ignored_listing']) {
     const migration = readFileSync('prisma/migrations/' + name + '/migration.sql', 'utf8');
     const statements = migration.replace(/^--.*$/gm, '').split(';').map(s => s.trim()).filter(Boolean);
     if (statements.shift() !== 'BEGIN' || statements.pop() !== 'COMMIT') throw new Error('Unexpected migration format');

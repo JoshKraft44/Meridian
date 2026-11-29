@@ -2,11 +2,13 @@
 
 The Shuttle tab opens the live development catalog. All listings represents each matched pair once and includes listings available on only one platform. Shopify and Etsy change the search, state and organization filters. Both storefronts remain visible on a pair. Use the updated-date sort for either platform or sort by title. Inventory counts may be unavailable for untracked listings. Creation, last catalog read and transfer dates appear in listing details.
 
+Use **View** to open a listing on either storefront in a new tab. When a listing sold before it was copied, use **Ignore** in its row or open its details to confirm the sale if stock does not show it as sold out. Use **Match → Ignored** to find and restore these listings. A matched pair returns to the normal catalog.
+
 ## Matching and updates
 
 The importer reads Shopify and Etsy through the existing authorized development connections and replaces each complete catalog snapshot atomically. A failed refresh preserves the previous snapshot. The matching pass uses stored Etsy listing IDs, Etsy image IDs confirmed against imported listings, and exact nonempty SKUs. Shared or contradictory evidence goes to review. A manual unlink persists across refreshes. Shopify's legacy `shuttle.variant_ids` maps Etsy product IDs to Shopify variants. Stale mappings do not identify an existing variant.
 
-Use **Diff** to compare in either direction or **Update** to select a destination. The update preview starts from the destination's current value and shows the proposed value. It supports changed-field selection, description review, visible shipping restrictions, and additive images when identity is clear. Existing destination images and variants are retained. Variant additions, deletions and structural changes require mapping and are review-only. The [field table](shuttle-fields.md) documents the rules.
+Use **Diff** to compare in either direction or **Update** to select a destination. The update preview starts from the destination's current value and shows the proposed value. It supports changed-field selection, word-level description review, visible shipping restrictions, and additive images when identity is clear. Existing destination images and variants are retained. Variant additions, deletions and structural changes require mapping and are review-only. The [field table](shuttle-fields.md) documents the rules.
 
 Use **Fixtures** for execution. The update transaction rechecks listing versions, match and field values, then changes the selected fields and persists one receipt. Transfers create a draft with zero starting stock, save the pair, and report any missing field requirements before creation. Choose a known destination shipping profile from the preview if a mapping is missing. A retry returns the same draft or receipt. Live catalog actions prepare previews for review. Publishing to either storefront needs a separately approved write path and a test-store rollout.
 

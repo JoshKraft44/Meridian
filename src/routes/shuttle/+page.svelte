@@ -1,5 +1,7 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
+  import RowMenu from '$lib/components/shuttle/RowMenu.svelte';
+  import DescriptionDiff from '$lib/components/shuttle/DescriptionDiff.svelte';
   import type { PageProps } from './$types';
   import { compareImages, displayValue, type Direction, type FieldKey, type Listing } from '$lib/shuttle/catalog';
 
@@ -14,6 +16,7 @@
     { title: 'Shipping', fields: ['shippingProfile', 'weight', 'dimensions'] }
   ];
   const format = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Edmonton', dateStyle: 'medium', timeStyle: 'short' });
+  const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Edmonton', dateStyle: 'medium' });
   const time = (value: Date | string | null | undefined) => value ? format.format(new Date(value)) : 'Unavailable';
   const stock = (item: Listing) => item.fields.inventory == null ? 'Stock unknown' : item.fields.inventory + ' in stock';
   const listingState = (item: Listing) => item.state?.replaceAll('_', ' ') ?? 'Status unknown';
@@ -40,18 +43,14 @@
     node.showModal();
     return { destroy: () => node.close() };
   }
-  function chooseDirection(id: Direction) { return link({ item: data.selected?.id ?? '', pane: data.pane ?? 'diff', direction: id }); }
-  function splitText(value: unknown) { return typeof value === 'string' ? value.trim() : ''; }
-  function textDiff(before: unknown, after: unknown) {
-    const a = splitText(before), b = splitText(after);
-    let start = 0, end = 0;
-    while (start < a.length && start < b.length && a[start] === b[start]) start++;
-    while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
-    return { prefix: a.slice(0, start), removed: a.slice(start, a.length - end), added: b.slice(start, b.length - end), suffix: end ? a.slice(-end) : '' };
+  function closeMenu(event: MouseEvent & { currentTarget: HTMLAnchorElement }) {
+    event.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover();
   }
+  function chooseDirection(id: Direction) { return link({ item: data.selected?.id ?? '', pane: data.pane ?? 'diff', direction: id }); }
 </script>
 
 <svelte:head><title>Shuttle · Meridian</title></svelte:head>
+<div class="shuttle">
 <header class="top">
   <a class="brand" href="/"><strong>Meridian</strong><small>Antler Addiction</small></a>
   <nav aria-label="Meridian"><a href="/shuttle" aria-current="page">Shuttle</a><a href="#notifications">Notifications{#if data.sales.some(s => !s.readAt)} <b>{data.sales.filter(s => !s.readAt).length}</b>{/if}</a><a href="#connections">Connections</a></nav>
@@ -59,7 +58,7 @@
 </header>
 <main>
   <div class="heading">
-    <div><p class="context">Meridian / Shuttle</p><h1>Catalog matching</h1></div>
+    <h1>Catalog matching</h1>
     {#if data.hosted}
       <div class="segments" aria-label="Catalog data">
         <a class:current={data.live} href={link({ mode: 'live', page: '', q: '', group: '' })}>Live catalog</a>
@@ -67,7 +66,6 @@
       </div>
     {:else}<span class="mode">Fixtures</span>{/if}
   </div>
-  <p class="intro">{data.live ? 'Browse real storefront listings and prepare changes for review.' : 'Practice transfers and updates against isolated sample listings.'}</p>
   {#if form?.message && !data.pane}<p class="error" role="alert">{form.message}</p>{/if}
   <section class="panel catalog" aria-label="Catalog">
     <div class="catalog-header">
@@ -81,7 +79,7 @@
       <input type="hidden" name="mode" value={data.live ? 'live' : 'fixture'} />
       <input type="hidden" name="store" value={data.view} />
       <label class="search">Search listings<input class="input" name="q" placeholder="Title, SKU, ID or URL" value={data.query} /></label>
-      <label>Match<select class="input" aria-label="Match" name="status" value={data.match}><option value="all">Any match</option><option value="matched">Matched</option><option value="unmatched">Unmatched</option><option value="review">Needs review</option></select></label>
+      <label>Match<select class="input" aria-label="Match" name="status" value={data.match}><option value="all">Any match</option><option value="matched">Matched</option><option value="unmatched">Unmatched</option><option value="review">Needs review</option><option value="ignored">Ignored</option></select></label>
       <label>State<select class="input" aria-label="State" name="state" value={data.state}><option value="all">Any state</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="sold-out">Sold out</option></select></label>
       <label>{data.view === 'shopify' ? 'Collection' : data.view === 'etsy' ? 'Section' : 'Collection / section'}<select class="input" name="group" value={data.group}>
         <option value="">All groups</option>{#each data.groups as group}<option value={group}>{group}</option>{/each}
@@ -94,38 +92,54 @@
     </form>
     <div class="scroll">
       <table>
-        <thead><tr><th>Listing</th><th>Shopify</th><th>Etsy</th><th>Match</th><th>Actions</th></tr></thead>
+        <thead><tr><th>Listing</th><th class="store-heading"><span class="shopify-mark"></span>Shopify</th><th class="store-heading"><span class="etsy-mark"></span>Etsy</th><th>Match</th><th>Actions</th></tr></thead>
         <tbody>
           {#each data.entries as row (row.id)}
             {@const primary = (data.view === 'etsy' ? row.etsy : row.shopify) ?? row.etsy!}
             {@const photo = primary.photos?.find(p => p.url)}
             <tr>
               <td class="listing"><a href={link({ item: row.id, pane: 'details' })} class="identity">
-                {#if photo?.url}<img src={photo.url} alt="" loading="lazy" width="43" height="43" />{:else}<span class="thumbnail" aria-hidden="true">{primary.fields.title[0]?.toUpperCase()}</span>{/if}
-                <span><strong>{primary.fields.title}</strong><small>{primary.skus.filter(Boolean).join(', ') || primary.groups?.join(', ') || names[primary.side]}</small></span>
+                {#if photo?.url}<img src={photo.url} alt="" loading="lazy" width="46" height="46" />{:else}<span class="thumbnail" aria-hidden="true">{primary.fields.title[0]?.toUpperCase()}</span>{/if}
+                <span><strong title={primary.fields.title}>{primary.fields.title}</strong><small>{primary.skus.filter(Boolean).join(', ') || primary.groups?.join(', ') || names[primary.side]}</small></span>
               </a></td>
               {#each [row.shopify, row.etsy] as item}
                 <td class="store">
-                  {#if item}<span class:etsy={item.side === 'ETSY'} class="platform">{item.key}</span>
+                  {#if item}
                     <strong>{stock(item)} <span class="dot">·</span> <span class="state">{listingState(item)}</span></strong>
-                    <small>Updated {time(item.updatedAt)}</small>
+                    <span class="platform">{item.key}</span>
+                    <small title={item.updatedAt ? 'Updated ' + time(item.updatedAt) + ' MT' : undefined}>
+                      {#if item.updatedAt}<time datetime={item.updatedAt} aria-label={'Updated ' + time(item.updatedAt)}>{date.format(new Date(item.updatedAt))}</time>{:else}Update date unavailable{/if}
+                    </small>
                   {:else}<small>—</small>{/if}
                 </td>
               {/each}
-              <td><span class="match" class:matched={row.status === 'matched'} class:review={row.status === 'review'}>{statuses[row.status]}</span>
-                {#if row.shopify && row.etsy}<small>{row.shopify.variantCount || '—'} Shopify / {row.etsy.variantCount || '—'} Etsy variants</small>{/if}
+              <td><span class="match" class:matched={row.status === 'matched'} class:review={row.status === 'review' && !row.ignored}>{row.ignored ? 'Ignored' : statuses[row.status]}</span>
+                {#if row.shopify && row.etsy}<small title={row.shopify.variantCount + ' Shopify / ' + row.etsy.variantCount + ' Etsy variants'}>{row.shopify.variantCount || '—'} / {row.etsy.variantCount || '—'} variants</small>{/if}
               </td>
               <td><div class="row-actions">
                 {#if row.shopify && row.etsy}
                   <a class="btn-outline" href={link({ item: row.id, pane: 'diff', direction: data.view === 'shopify' ? 'SHOPIFY_TO_ETSY' : 'ETSY_TO_SHOPIFY' })}>Diff</a>
-                  <details><summary class="btn-outline">Update</summary><div class="menu">
-                    <a href={link({ item: row.id, pane: 'update', direction: 'ETSY_TO_SHOPIFY' })}>Update in Shopify</a>
-                    <a href={link({ item: row.id, pane: 'update', direction: 'SHOPIFY_TO_ETSY' })}>Update in Etsy</a>
-                  </div></details>
-                {:else}
+                  <RowMenu id={'update-' + row.id} label="Update">
+                    <a href={link({ item: row.id, pane: 'update', direction: 'ETSY_TO_SHOPIFY' })} onclick={closeMenu}>Update in Shopify</a>
+                    <a href={link({ item: row.id, pane: 'update', direction: 'SHOPIFY_TO_ETSY' })} onclick={closeMenu}>Update in Etsy</a>
+                  </RowMenu>
+                {:else if !row.ignored}
                   <a class="btn-outline" href={link({ item: row.id, pane: 'create', direction: row.shopify ? 'SHOPIFY_TO_ETSY' : 'ETSY_TO_SHOPIFY' })}>Create in {row.shopify ? 'Etsy' : 'Shopify'}</a>
                 {/if}
-                <a class="quiet" href={link({ item: row.id, pane: 'details' })}>{row.shopify && row.etsy ? 'Details' : 'Match'}</a>
+                {#if row.shopify?.url || row.etsy?.url}
+                  <RowMenu id={'view-' + row.id} label="View">
+                    {#if row.shopify?.url}<a href={row.shopify.url} target="_blank" rel="noopener noreferrer">View on Shopify</a>{/if}
+                    {#if row.etsy?.url}<a href={row.etsy.url} target="_blank" rel="noopener noreferrer">View on Etsy</a>{/if}
+                  </RowMenu>
+                {/if}
+                {#if row.canIgnore || row.ignored}
+                  <form method="POST" action={action(row.ignored ? 'restore' : 'ignore')}>
+                    <input type="hidden" name="side" value={primary.side} /><input type="hidden" name="key" value={primary.key} />
+                    <button class="quiet" title={row.ignored ? 'Return to the match queue' : 'Hide a sold-out listing that was never copied'}>{row.ignored ? 'Restore' : 'Ignore'}</button>
+                  </form>
+                {:else if row.status !== 'matched'}
+                  <a class="quiet" href={link({ item: row.id, pane: 'details' })}>Match</a>
+                {/if}
               </div></td>
             </tr>
           {/each}
@@ -141,7 +155,7 @@
   {#if data.selected && data.pane}
     {@const row = data.selected}
     <dialog class="dialog" use:openReview oncancel={(event) => { event.preventDefault(); void goto(link()); }} aria-labelledby="dialog-title">
-        <header><div><p class="context">{data.pane === 'details' ? statuses[row.status] : sourceName + ' → ' + targetName}</p>
+        <header><div><p class="context">{data.pane === 'details' ? row.ignored ? 'Ignored' : statuses[row.status] : sourceName + ' → ' + targetName}</p>
           <h2 id="dialog-title">{data.pane === 'update' ? 'Update in ' + targetName : data.pane === 'create' ? 'Create in ' + targetName : data.pane === 'diff' ? 'Listing differences' : 'Listing details'}</h2>
           <p>{data.source?.fields.title ?? row.shopify?.fields.title ?? row.etsy?.fields.title}</p></div>
           <a class="btn-outline" href={link()} aria-label="Close review">Close</a>
@@ -159,7 +173,18 @@
             {/each}
           </div>
           <p>{row.reason}{row.candidates.length ? ' · Candidates: ' + row.candidates.join(', ') : ''}</p>
-          {#if data.options.length}<form method="POST" action={action('pair')} class="manual">
+          {#if row.status !== 'matched'}
+            {@const item = row.shopify ?? row.etsy!}
+            <form method="POST" action={action(row.ignored ? 'restore' : 'ignore')} class="ignore">
+              <input type="hidden" name="side" value={item.side} /><input type="hidden" name="key" value={item.key} />
+              {#if !row.canIgnore && !row.ignored}
+                <label><input type="checkbox" name="confirmedSold" required /> This item sold and was never listed on the other storefront.</label>
+              {/if}
+              <button class="btn-outline">{row.ignored ? 'Restore listing' : 'Ignore listing'}</button>
+              {#if row.canIgnore && !row.ignored}<small>Hide this sold-out listing if it was never listed on the other storefront.</small>{/if}
+            </form>
+          {/if}
+          {#if !row.ignored && data.options.length}<form method="POST" action={action('pair')} class="manual">
             {#if row.shopify}<input type="hidden" name="item" value={row.shopify.key} />{:else}<input type="hidden" name="etsy" value={row.etsy?.key} />{/if}
             <label>{row.shopify ? 'Etsy listing' : 'Shopify listing'}<select aria-label={row.shopify ? 'Etsy listing' : 'Shopify listing'} name={row.shopify ? 'etsy' : 'item'} class="input" required>
               <option value="">Choose listing</option>{#each data.options as item}<option value={item.key}>{item.key} · {item.title}</option>{/each}
@@ -201,7 +226,12 @@
           </div>
           {#if data.preview}
             <section id="preview" class="field-group"><h3>Saved update preview</h3><p>{data.preview.changes.length} selected · {sourceName} → {targetName}</p>
-              {#each data.preview.changes as change}<p><strong>{change.label}</strong> · {displayValue(change.before)} → {displayValue(change.after)}</p>{/each}
+              {#each data.preview.changes as change}
+                {#if change.key === 'description'}
+                  <p><strong>{change.label}</strong></p>
+                  <DescriptionDiff before={String(change.before ?? '')} after={String(change.after ?? '')} beforeSide={data.target.side} afterSide={data.target.side} />
+                {:else}<p><strong>{change.label}</strong> · {displayValue(change.before)} → {displayValue(change.after)}</p>{/if}
+              {/each}
               {#if data.live}<p class="mode">Storefront updates require approval.</p>
               {:else if !data.preview.applied}<form method="POST" action={action('apply')}><input type="hidden" name="id" value={data.preview.id} /><button class="btn-primary">Apply to fixture</button></form>{/if}
             </section>
@@ -221,8 +251,9 @@
                         {#if data.pane === 'update'}<input type="checkbox" name="fields" value={change.key} disabled={!!change.reason} bind:group={selected} />{/if}
                         <strong>{change.label}</strong></label>
                         {#if change.key === 'description'}
-                          {@const parts = textDiff(change.before, change.after)}
-                          <details class="description"><summary>Expand text diff</summary><pre>{parts.prefix}<del>{parts.removed}</del><ins>{parts.added}</ins>{parts.suffix}</pre></details>
+                          <div class="description">
+                            <DescriptionDiff before={String(change.before ?? '')} after={String(change.after ?? '')} beforeSide={data.target.side} afterSide={change.reason ? data.source.side : data.target.side} />
+                          </div>
                         {:else if change.key === 'images' && images}
                           <span>{images.uncertain ? 'Possible additions' : 'Add'}: {images.additions.length} · Keep destination-only: {images.destinationOnly.length}</span>
                           {#if images.additions.some(p => p.url)}<div class="image-review">
@@ -240,7 +271,10 @@
                     {#each (data.target.variants ?? []).filter(v => !data.variantPairs.some(p => p.target?.id === v.id)) as variant}<p>{variant.name} · Destination-only variant (retained)</p>{/each}
                   </details>
                 {/if}
-                {#if data.pane === 'update'}<button class="btn-primary" disabled={!supported.length}>Preview selected fields</button>{/if}
+                {#if data.pane === 'update'}<footer class="review-footer">
+                  <span aria-live="polite">{selected.length} selected</span>
+                  <button class="btn-primary" disabled={!supported.length}>Preview selected fields</button>
+                </footer>{/if}
               </form>
             {/key}
           {/if}
@@ -288,58 +322,229 @@
     </section>
   </div>
 </main>
+</div>
 
 <style>
-  .top {display:flex; align-items:center; gap:2rem; padding:.75rem clamp(1rem,4vw,4rem); background:#19191b; border-bottom:1px solid #343338}
-  .brand {display:grid; min-width:max-content; line-height:1.25} .brand strong {letter-spacing:-.035em; font-size:1.13rem}
-  nav {display:flex; gap:1.1rem; align-items:center; font-size:.87rem; color:#c8c0bd} nav a[aria-current] {color:#ffbdac; font-weight:600} nav b {color:#f8b29e}
-  .top form {margin-left:auto} .quiet {font-size:.82rem;color:#cbc1bd;white-space:nowrap}
-  main {max-width:1690px;margin:auto;padding:2rem clamp(1rem,4vw,4rem) 4rem}
-  .heading,.catalog-header,.pagination,.section-head,.notice,.preview-head {display:flex;align-items:center;justify-content:space-between;gap:.8rem}
-  .context,small,.muted {color:#b9b0aa} .context {font-size:.75rem;margin-bottom:.4rem}
-  h1 {font-size:clamp(1.8rem,4vw,2.9rem);font-weight:630;letter-spacing:-.05em;line-height:1.09} h2 {font-size:1.4rem;letter-spacing:-.03em;font-weight:650}
-  h3,legend {font-weight:630} .intro {margin:.6rem 0 1.35rem;color:#cbc0b9;font-size:.91rem}
-  .panel,.dialog {background:#1c1c1f;border:1px solid #3b393d;border-radius:12px;min-width:0}
-  .catalog-header,.pagination,.filters {padding:.85rem 1.1rem} .summary,.pagination small {color:#bcb3ad;font-size:.78rem}
-  .segments {display:inline-flex;align-items:center;gap:.24rem;padding:.18rem;background:#252426;border:1px solid #413c40;border-radius:7px;font-size:.82rem}
-  .segments a,.segments span {padding:.33rem .62rem;white-space:nowrap;border-radius:5px} .segments .current {background:#533a36;color:#ffdbcf;font-weight:600}
-  .filters {border-top:1px solid #363438;display:grid;grid-template-columns:minmax(190px,1.6fr) repeat(4,minmax(115px,1fr));gap:.65rem}
-  label {font-size:.78rem;color:#cfc5c0} label .input {margin-top:.22rem} .flags {grid-column:1/-1;display:flex;align-items:center;gap:1rem;flex-wrap:wrap}
-  .flags a {font-size:.76rem;color:#e2aea0} input[type=checkbox] {accent-color:#c65743} .flags label input {margin-right:.25rem}
-  .scroll {overflow:auto;min-height:100px} table {width:100%;border-collapse:collapse;min-width:875px} th,td {text-align:left;padding:.72rem .75rem;border-top:1px solid #353439}
-  th {font-size:.74rem;background:#252427;color:#c7bcb6;font-weight:600} tr:hover td {background:#232225} td {font-size:.84rem} th:first-child,td:first-child {padding-left:1.1rem}
-  .listing {width:38%;min-width:225px} .identity {display:flex;align-items:center;gap:.7rem;color:#f0eae6}
-  .identity span:last-child {min-width:0} .identity strong {display:block;line-height:1.3;max-height:2.62em;overflow:hidden}
-  img,.thumbnail {width:43px;height:43px;border-radius:7px;flex:none;object-fit:cover}
-  .thumbnail {display:grid;place-items:center;background:#302a29;color:#bfa093;font-size:1.05rem}
-  small {font-size:.74rem} td small,.pair-details small,.notice small {display:block;margin-top:.22rem;line-height:1.3}
-  .platform {font-family:ui-monospace,monospace;color:#a4d3b6;background:#25342e;padding:.14rem .32rem;border-radius:4px;font-size:.72rem;display:inline-block}
-  .platform.etsy {color:#f4b396;background:#423127} .store strong {display:block;margin-top:.22rem;font-size:.76rem;white-space:nowrap}
-  .state {text-transform:capitalize;font-weight:400;color:#c8bdb9} .dot,.arrow {color:#c89385}
-  .match,.mode {border:1px solid #574d4a;color:#dfc9bb;background:#2e2928;border-radius:5px;padding:.2rem .43rem;font-size:.73rem;white-space:nowrap}
-  .match.matched {border-color:#3d6150;color:#add8c0;background:#29372f} .match.review {border-color:#745334;color:#f5c688;background:#382c25}
-  .row-actions,.connection-actions {display:flex;align-items:center;gap:.46rem;flex-wrap:wrap}
-  .row-actions details .menu {padding:.35rem .15rem;display:grid;gap:.35rem} .menu a {color:#f2c7b9;font-size:.77rem}
-  .btn-outline,.btn-primary {white-space:nowrap} .row-actions .btn-outline {padding:.31rem .53rem;font-size:.78rem}
-  .empty {padding:1.05rem;color:#bdb1aa;font-size:.88rem}
-  .dialog::backdrop {background:#0b0a0bcf}
-  .dialog {max-height:92vh;overflow:auto;width:min(calc(100% - 2rem),850px);padding:1.3rem;color:inherit;margin:auto;box-shadow:0 18px 80px #0008}
-  .dialog header {display:flex;justify-content:space-between;align-items:start;gap:1rem;margin-bottom:1rem}
-  .dialog header p:last-child,.dialog>p,.dialog>form,.dialog>.mode {margin-top:.6rem} .dialog>.mode {display:block;white-space:normal}
-  .pair-details,.plan {display:grid;grid-template-columns:1fr 1fr;gap:.65rem} .pair-details>div,.plan>div {padding:.7rem;border:1px solid #443a3a;border-radius:6px;overflow-wrap:anywhere}
-  .pair-details a {color:#e8afa0;font-size:.8rem} dt {color:#bcb1aa;font-size:.8rem} dd {margin:.25rem 0 0}
-  .manual {display:flex;align-items:end;gap:.65rem} .manual label {flex:1}
-  .preview-head {padding:.85rem 0;color:#bdb1aa;font-size:.84rem}
-  .field-group,.variant-review {background:#242325;border:1px solid #443c3f;border-radius:8px;padding:.65rem .88rem;margin:0 0 .88rem;min-width:0}
-  .field-group legend {padding:0 .3rem} .field-group p,.variant-review p {font-size:.86rem;margin:.4rem 0}
-  .change {display:grid;grid-template-columns:minmax(102px,.7fr) 1.6fr;gap:.5rem;padding:.48rem 0;overflow-wrap:anywhere;font-size:.85rem}
-  .change+.change {border-top:1px solid #40383b} .change label input {margin-right:.35rem} .warn {color:#e8bf8f;grid-column:1/-1}
-  .description pre {white-space:pre-wrap;font-size:.78rem;margin:.4rem 0;color:#ccc0b9} ins {background:#294836;text-decoration:none;color:#cbe9d5} del {background:#542e29;color:#ffc0b3}
-  .image-review {grid-column:2;display:flex;gap:.32rem;flex-wrap:wrap} summary {cursor:pointer}
-  .lower {display:grid;grid-template-columns:1.2fr 1fr;gap:1rem;margin-top:1.15rem;align-items:start}.lower>.panel {padding:1rem}
-  .notice {margin-top:.7rem;padding-top:.75rem;border-top:1px solid #3b3639} .notice p {font-size:.82rem;color:#d5c6bd;margin:.32rem 0}
-  .connection-actions {justify-content:flex-end}.lower details {margin-top:.75rem;font-size:.82rem;color:#d2c0b7}.lower li {margin:.18rem 0}
-  .error {border:1px solid #7c473c;background:#3e2927;color:#ffd0c6;border-radius:7px;padding:.65rem;margin:.65rem 0;font-size:.84rem}
-  @media(max-width:930px){.filters {grid-template-columns:repeat(4,minmax(0,1fr))}.search {grid-column:1/-1}.lower {grid-template-columns:1fr}}
-  @media(max-width:600px){.top {gap:.6rem;flex-wrap:wrap}.top nav {order:3;flex-basis:100%;font-size:.77rem}.filters {grid-template-columns:repeat(2,minmax(0,1fr))}.heading {align-items:start}.heading .segments {flex-wrap:wrap}.catalog-header {flex-wrap:wrap}.notice {align-items:start}.dialog {padding:.75rem}.preview-head {flex-wrap:wrap}}
+  .shuttle {
+    --canvas: #17181a;
+    --surface: #202124;
+    --surface-raised: #27282c;
+    --line: #383a40;
+    --text: #f0f1f3;
+    --secondary: #c4c7ce;
+    --muted: #a7abb5;
+    --focus: #c4d4fa;
+    background: var(--canvas);
+    color: var(--text);
+    color-scheme: dark;
+    min-height: 100vh;
+    font-size: .9375rem;
+    line-height: 1.5;
+  }
+  .shuttle :global(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .top {
+    display: flex;
+    align-items: center;
+    gap: clamp(1rem, 3vw, 2.5rem);
+    padding: .8rem clamp(1.2rem, 3.75vw, 3.5rem);
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+  }
+  .brand { display: grid; line-height: 1.35; white-space: nowrap; }
+  .brand strong { font-size: 1.12rem; font-weight: 700; }
+  .brand small { font-size: .75rem; }
+  nav { display: flex; align-items: center; gap: 1.45rem; color: var(--secondary); font-size: .875rem; }
+  nav a[aria-current] { color: var(--text); font-weight: 700; }
+  nav b { color: #edbaab; margin-left: .2rem; }
+  .top form { margin-left: auto; }
+  .quiet { color: var(--secondary); font-size: .875rem; white-space: nowrap; padding: .38rem .18rem; }
+  .quiet:hover, .identity:hover strong, .flags a:hover, .pair-details a:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+  main { max-width: 1720px; margin: auto; padding: 1.75rem clamp(1.2rem, 3.75vw, 3.5rem) 4rem; }
+  .heading, .catalog-header, .pagination, .section-head, .notice, .preview-head, .review-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .9rem;
+  }
+  .heading { margin-bottom: 1.4rem; }
+  h1 { font-size: clamp(1.65rem, 3vw, 2.2rem); font-weight: 650; line-height: 1.15; letter-spacing: -.03em; }
+  h2 { font-size: 1.4rem; font-weight: 650; line-height: 1.25; letter-spacing: -.02em; }
+  h3, legend { font-weight: 650; }
+  small, .muted, .context, .summary { color: var(--muted); }
+  small { font-size: .8125rem; }
+  .summary { font-size: .825rem; font-variant-numeric: tabular-nums; }
+
+  .panel, .dialog { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
+  .catalog-header { padding: 0 1.1rem; border-bottom: 1px solid var(--line); }
+  .pagination { padding: .7rem 1.1rem; border-top: 1px solid var(--line); }
+  .segments { display: inline-flex; align-items: center; gap: .18rem; font-size: .875rem; color: var(--secondary); }
+  .segments a, .segments span { padding: .38rem .65rem; border-radius: 5px; white-space: nowrap; }
+  .segments a:hover { background: var(--surface-raised); color: var(--text); }
+  .segments .current { background: var(--surface-raised); color: var(--text); font-weight: 650; }
+  .catalog-header .segments { gap: 1.1rem; }
+  .catalog-header .segments a {
+    padding: .75rem 0;
+    border-radius: 0;
+    border-bottom: 2px solid transparent;
+  }
+  .catalog-header .segments .current { background: none; border-bottom-color: #d5a193; }
+  .catalog-header .segments a:hover { background: none; }
+
+  .filters {
+    display: grid;
+    grid-template-columns: minmax(190px, 1.65fr) repeat(4, minmax(115px, 1fr));
+    gap: .65rem;
+    padding: .85rem 1.1rem;
+  }
+  label { display: block; font-size: .825rem; color: var(--secondary); }
+  .input, .shuttle :global(.btn-outline) {
+    min-height: 2.15rem;
+    border-color: #4b4d55;
+    color: var(--text);
+    border-radius: 6px;
+    font-size: .875rem;
+    line-height: 1.35;
+  }
+  .input { margin-top: .25rem; background: var(--canvas); padding: .45rem .65rem; }
+  .input::placeholder { color: var(--muted); }
+  .shuttle :global(.btn-outline) { padding: .35rem .65rem; white-space: nowrap; }
+  .shuttle :global(.btn-outline:hover:not(:disabled)) { background: #32343a; border-color: #686b75; }
+  .shuttle :global(.btn-primary) { white-space: nowrap; }
+  input[type=checkbox] { accent-color: #b96c59; }
+  .flags { display: flex; align-items: center; flex-wrap: wrap; grid-column: 1 / -1; gap: .55rem 1rem; }
+  .flags label, .change label { display: flex; align-items: center; gap: .45rem; }
+  .flags a { font-size: .825rem; color: var(--secondary); }
+
+  .scroll { overflow: auto; min-height: 100px; }
+  table { min-width: 990px; width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: .78rem .85rem; text-align: left; border-top: 1px solid var(--line); }
+  th { padding-block: .6rem; font-size: .8rem; background: var(--surface-raised); color: var(--secondary); font-weight: 650; }
+  th:first-child, td:first-child { padding-left: 1.1rem; }
+  th:last-child, td:last-child { padding-right: 1.1rem; }
+  tbody tr:nth-child(even) { background: #222326; }
+  tbody tr:hover { background: #292a2e; }
+  .listing { width: 36%; min-width: 230px; }
+  .identity { display: flex; align-items: center; gap: .75rem; }
+  .identity span:last-child { min-width: 0; }
+  .identity strong {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    font-size: .94rem;
+    line-height: 1.35;
+    font-weight: 650;
+  }
+  .identity small { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+  img, .thumbnail { flex: none; object-fit: cover; width: 46px; height: 46px; border-radius: 6px; }
+  .thumbnail { display: grid; place-items: center; background: #303237; color: var(--secondary); }
+  .store-heading span {
+    width: 7px;
+    height: 7px;
+    display: inline-block;
+    border-radius: 50%;
+    margin: 0 .4rem .08rem 0;
+  }
+  .shopify-mark { background: #9bcca9; }
+  .etsy-mark { background: #e0a189; }
+  .store { min-width: 154px; }
+  .store strong { display: block; font-size: .86rem; white-space: nowrap; font-weight: 650; }
+  .state { text-transform: capitalize; font-weight: 400; color: var(--secondary); }
+  .dot { color: var(--muted); }
+  .platform { color: var(--secondary); font-size: .8125rem; }
+  td small, .pair-details small, .notice small { display: block; line-height: 1.4; margin-top: .18rem; }
+  .match { color: var(--secondary); font-size: .86rem; font-weight: 650; white-space: nowrap; }
+  .match.matched { color: #a9d7b9; }
+  .match.review { color: #eec58e; }
+  .row-actions, .connection-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; }
+  .row-actions { min-width: 224px; }
+  .mode { display: inline-block; font-size: .825rem; border: 1px solid var(--line); color: var(--secondary); border-radius: 6px; padding: .24rem .55rem; }
+  .empty { margin: 0; padding: 1rem; color: var(--muted); }
+
+  .dialog::backdrop { background: #111215bf; }
+  .dialog {
+    max-height: 92dvh;
+    width: min(calc(100% - 2rem), 820px);
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 1.35rem;
+    color: var(--text);
+    margin: auto;
+    box-shadow: 0 10px 50px #0007;
+  }
+  .dialog header { display: flex; align-items: start; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
+  .context { font-size: .8125rem; margin-bottom: .3rem; }
+  .dialog header p:last-child { color: var(--secondary); margin-top: .45rem; }
+  .dialog > p, .dialog > form, .dialog > .mode { margin-top: .75rem; }
+  .dialog .segments { padding: .18rem; background: var(--canvas); border-radius: 7px; }
+  .dialog .segments .current { background: #3b3d44; }
+  .pair-details, .plan { display: grid; grid-template-columns: 1fr 1fr; gap: .65rem; }
+  .pair-details > div, .plan > div { border: 1px solid var(--line); padding: .7rem; border-radius: 6px; overflow-wrap: anywhere; }
+  .pair-details a, dt { color: var(--secondary); font-size: .825rem; }
+  dd { margin: .25rem 0 0; }
+  .manual, .ignore { display: flex; align-items: center; gap: .7rem; }
+  .manual { align-items: end; }
+  .manual label { flex: 1; }
+  .ignore { flex-wrap: wrap; }
+  .preview-head { padding-block: .85rem; color: var(--secondary); font-size: .875rem; }
+  .field-group { min-width: 0; border-top: 1px solid var(--line); margin-bottom: 1.05rem; }
+  .field-group legend { padding-right: .6rem; }
+  .field-group p { margin: .42rem 0; }
+  .change {
+    display: grid;
+    grid-template-columns: minmax(138px, .68fr) minmax(0, 1.85fr);
+    align-items: start;
+    column-gap: .85rem;
+    row-gap: .28rem;
+    padding-block: .62rem;
+    overflow-wrap: anywhere;
+  }
+  .change + .change { border-top: 1px solid #32343a; }
+  .change label { font-size: .9rem; color: var(--text); }
+  .change label strong { font-weight: 600; }
+  .change > span { color: var(--secondary); }
+  .description { min-width: 0; }
+  .arrow { color: var(--muted); }
+  .warn { color: #eec58e; grid-column: 2; }
+  .image-review { grid-column: 2; display: flex; flex-wrap: wrap; gap: .35rem; }
+  .variant-review { border: 1px solid var(--line); padding: .65rem .85rem; border-radius: 6px; margin-bottom: 1rem; color: var(--secondary); }
+  .variant-review p { margin-top: .35rem; font-size: .875rem; }
+  summary { cursor: pointer; }
+  .review-footer {
+    position: sticky;
+    bottom: -1.35rem;
+    background: var(--surface);
+    border-top: 1px solid var(--line);
+    padding: .75rem 0;
+    color: var(--secondary);
+    font-size: .875rem;
+  }
+
+  .lower { display: grid; grid-template-columns: 1.15fr 1fr; align-items: start; gap: 1rem; margin-top: 1.2rem; }
+  .lower > .panel { padding: 1rem; }
+  .notice { border-top: 1px solid var(--line); margin-top: .75rem; padding-top: .75rem; }
+  .notice p { font-size: .875rem; color: var(--secondary); margin: .35rem 0; }
+  .connection-actions { justify-content: flex-end; }
+  .lower details { margin-top: .75rem; color: var(--secondary); }
+  .lower li { margin-block: .2rem; }
+  .error { margin: .65rem 0; padding: .65rem .8rem; border: 1px solid #895552; background: #3f292b; color: #ffd8d5; border-radius: 6px; }
+
+  @media (max-width: 930px) {
+    .filters { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .search { grid-column: 1 / -1; }
+    .lower { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 600px) {
+    .top { gap: .5rem; flex-wrap: wrap; }
+    nav { order: 3; width: 100%; gap: 1rem; }
+    .heading, .catalog-header, .notice, .preview-head { flex-wrap: wrap; align-items: start; }
+    .catalog-header { gap: .05rem; padding-bottom: .55rem; }
+    .filters, .pair-details, .plan { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .dialog { padding: .9rem; }
+    .change { grid-template-columns: 1fr; }
+    .warn, .image-review { grid-column: 1; }
+    .review-footer { bottom: -.9rem; }
+  }
 </style>

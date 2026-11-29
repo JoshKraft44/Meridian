@@ -39,11 +39,55 @@ try:
         expect(page.get_by_role("heading", name="Catalog matching")).to_be_visible()
         entries = page.locator("tbody tr")
         expect(entries).to_have_count(9)
+        setup_urls = """import {PrismaClient} from '@prisma/client'; const db=new PrismaClient();
+        const workspace=process.env.ADMIN_USERNAME; if(!workspace.startsWith('browser-fixture-')) throw Error('Unexpected test user');
+        for(const [side,key,url] of [
+            ['SHOPIFY','S101','https://shop.example.test/products/bottle-opener'],
+            ['ETSY','E201','https://www.etsy.com/listing/123456789/opener'],
+            ['ETSY','E206','https://www.etsy.com/listing/234567890/napkin-ring']
+        ]) {
+            const where={workspace_side_key:{workspace,side,key}};
+            const record=await db.shuttleFixture.findUniqueOrThrow({where});
+            await db.shuttleFixture.update({where,data:{fields:{...record.fields,_transfer:{url}}}});
+        }
+        await db.$disconnect();"""
+        subprocess.run(["node", "--input-type=module", "-e", setup_urls], env=env, check=True)
+        page.reload()
+        opener = entries.filter(has_text="S101")
+        opener.get_by_role("button", name="View", exact=True).click()
+        shopify = opener.get_by_role("link", name="View on Shopify")
+        etsy = opener.get_by_role("link", name="View on Etsy")
+        expect(shopify).to_be_visible()
+        expect(shopify).to_have_attribute("href", "https://shop.example.test/products/bottle-opener")
+        expect(etsy).to_have_attribute("href", "https://www.etsy.com/listing/123456789/opener")
+        expect(etsy).to_have_attribute("target", "_blank")
+        # The menu should open underneath its trigger, including inside a scrollable table.
+        trigger = opener.get_by_role("button", name="View", exact=True).bounding_box()
+        view_position = shopify.bounding_box()
+        assert 0 <= view_position["x"] <= trigger["x"] and 0 <= view_position["y"] - trigger["y"] < 65
+        page.keyboard.press("Escape")
+        expect(shopify).not_to_be_visible()
         page.get_by_role("link", name="Etsy", exact=True).click()
         expect(entries).to_have_count(6)
         page.get_by_label("State", exact=True).select_option("sold-out")
         page.get_by_role("button", name="Filter", exact=True).click()
         expect(entries).to_have_count(1)
+        expect(entries.first).to_contain_text("E206")
+        entries.first.get_by_role("button", name="View", exact=True).click()
+        expect(entries.first.get_by_role("link", name="View on Etsy")).to_be_visible()
+        expect(entries.first.get_by_role("link", name="View on Shopify")).to_have_count(0)
+        page.keyboard.press("Escape")
+        entries.first.get_by_role("button", name="Ignore", exact=True).click()
+        expect(entries).to_have_count(0)
+        page.reload()
+        expect(entries).to_have_count(0)
+        page.get_by_label("Match", exact=True).select_option("ignored")
+        page.get_by_role("button", name="Filter", exact=True).click()
+        expect(entries).to_have_count(1)
+        expect(entries.first).to_contain_text("Ignored")
+        entries.first.get_by_role("button", name="Restore", exact=True).click()
+        expect(entries).to_have_count(0)
+        page.goto(base + "/shuttle?store=etsy&state=sold-out&status=unmatched")
         expect(entries.first).to_contain_text("E206")
         page.get_by_role("link", name="Clear filters").click()
         page.get_by_role("link", name="All listings", exact=True).click()
@@ -67,7 +111,9 @@ try:
         expect(dialog).to_contain_text("Etsy → Shopify")
         expect(dialog).to_contain_text("$69.00 → $54.00")
         dialog.get_by_text("Expand text diff").click()
-        expect(dialog.locator("del")).to_be_visible()
+        expect(dialog.locator("del").first).to_be_visible()
+        expect(dialog.locator("ins").first).to_be_visible()
+        expect(dialog.get_by_text("<p>", exact=False)).to_have_count(0)
         dialog.get_by_role("link", name="Shopify → Etsy", exact=True).click()
         expect(dialog).to_contain_text("$54.00 → $69.00")
         dialog.get_by_role("link", name="Select updates").click()
@@ -129,13 +175,14 @@ try:
         page.get_by_role("button", name="Sign out").click()
         expect(page.get_by_label("Password")).to_be_visible()
         browser.close()
-    print("Chromium passed the listing filters and sort, directional diffs, selective updates, transfer replay, manual links, persistent sale notices and hosted write isolation.")
+    print("Chromium passed storefront menus, ignore and restore, listing filters, directional diffs, selective updates, transfer replay and persistent notifications.")
 finally:
     app.terminate()
     app.wait(timeout=15)
     cleanup = """import {PrismaClient} from '@prisma/client'; const db=new PrismaClient();
     const workspace=process.env.ADMIN_USERNAME; if(!workspace.startsWith('browser-fixture-')) throw Error('Unexpected test user');
     await db.shuttlePreview.deleteMany({where:{workspace}}); await db.shuttleMatch.deleteMany({where:{workspace}});
+    await db.shuttleIgnoredListing.deleteMany({where:{workspace}});
     await db.shuttleTransfer.deleteMany({where:{workspace}}); await db.shuttleUnlink.deleteMany({where:{workspace}}); await db.shuttleSale.deleteMany({where:{workspace}});
     await db.shuttleFixture.deleteMany({where:{workspace}}); await db.$disconnect();"""
     subprocess.run(["node", "--input-type=module", "-e", cleanup], env=env, check=True)

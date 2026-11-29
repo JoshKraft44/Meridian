@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { compareImages, differences, matchCatalog, variantPairs } from '../src/lib/shuttle/catalog';
 import { fixtures } from '../src/lib/shuttle/fixtures';
-import { applyPreview, applyTransfer, confirmPair, createPreview, createTransfer, openWorkspace, readNotice, unlinkPair, workspaceView } from '../src/lib/server/shuttle/workspace';
+import { applyPreview, applyTransfer, confirmPair, createPreview, createTransfer, ignoreListing, openWorkspace, readNotice, restoreListing, unlinkPair, workspaceView } from '../src/lib/server/shuttle/workspace';
 import { allowedTarget, hostedDevelopment, development } from '../src/lib/server/shuttle/target.mjs';
 import { db } from '../src/lib/db';
 import { etsyRead } from '../src/lib/server/shuttle/etsy-read.mjs';
@@ -40,6 +40,24 @@ test('directions preserve target units, reject loss and stop reverse changes', (
   const mismatched = differences(shopify[3], etsy[3]);
   for (const key of ['variations','tags','weight']) assert.ok(mismatched.find(c => c.key === key)?.reason);
 });
+test('description comparisons ignore storefront formatting and retain actual copy edits', () => {
+  const shop = { ...main, fields: { ...main.fields, description:
+    '<p>You will be refunded anything you may have been *over*charged. </p> <p>*** Concerns with price or postage?</p> <p>Found in western Canada in 2025!<br>Check shipping &amp; contact information.</p><p>- Jake</p>' } };
+  const listing = { ...target, fields: { ...target.fields, description:
+    'You will be refunded anything you may have been *over*charged.   ***  Concerns with price or postage?\n\nFound in western Canada in 2025!  Check shipping & contact information.  - Jake' } };
+  assert.equal(differences(shop, listing).some(d => d.key === 'description'), false);
+  assert.equal(differences(listing, shop).some(d => d.key === 'description'), false);
+
+  const edited = { ...listing, fields: { ...listing.fields, description: listing.fields.description.replace('2025', '2026') } };
+  const diff = differences(edited, shop).find(d => d.key === 'description');
+  assert.equal(diff?.reason, null);
+  assert.match(String(diff?.after), /2026.*&amp; contact/);
+  assert.equal(differences({ ...shop, fields: { ...shop.fields, description: String(diff?.after) } }, edited).some(d => d.key === 'description'), false);
+
+  const linked = { ...shop, fields: { ...shop.fields, description: shop.fields.description.replace('price or postage?', '<a href="/contact">price or postage?</a>') } };
+  assert.match(differences(linked, listing).find(d => d.key === 'description')?.reason ?? '', /wording matches/);
+});
+
 test('image additions and stored variant links use provider identities', () => {
   const a = { ...main, photos: [{ id: 'shop-10', etsyId: '10', url: 'https://shop.example/original' }] };
   const b = { ...target, photos: [{ id: '10', etsyId: '10', url: 'https://etsy.example/renamed' }] };
@@ -68,6 +86,17 @@ test('Postgres TLS, selection, concurrency, stale previews and notifications sur
     assert.equal(session.ssl, true);
     assert.match(session.version, /^TLSv1\.[23]$/);
     await openWorkspace(name);
+    await assert.rejects(ignoreListing(name, 'SHOPIFY', 'S101'), /without a match/);
+    await assert.rejects(ignoreListing(name, 'SHOPIFY', 'S106'), /Confirm the sale/);
+    await ignoreListing(name, 'SHOPIFY', 'S106', true);
+    assert.equal(await independent.shuttleIgnoredListing.count({ where: { workspace: name, side: 'SHOPIFY', key: 'S106' } }), 1);
+    await restoreListing(name, 'SHOPIFY', 'S106');
+    await Promise.all([ignoreListing(name, 'ETSY', 'E206'), ignoreListing(name, 'ETSY', 'E206')]);
+    assert.equal(await independent.shuttleIgnoredListing.count({ where: { workspace: name, side: 'ETSY', key: 'E206' } }), 1);
+    await restoreListing(name, 'SHOPIFY', 'E206');
+    assert.equal(await independent.shuttleIgnoredListing.count({ where: { workspace: name } }), 1);
+    await restoreListing(name, 'ETSY', 'E206');
+    assert.equal(await independent.shuttleIgnoredListing.count({ where: { workspace: name } }), 0);
     await assert.rejects(createPreview(name, 'S104', 'SHOPIFY_TO_ETSY', ['title']), /unique match/);
     await confirmPair(name, 'S104', 'E204');
     await assert.rejects(confirmPair(name, 'S105', 'E204'), /already matches/);
@@ -106,6 +135,7 @@ test('Postgres TLS, selection, concurrency, stale previews and notifications sur
     assert.equal(confirmed.etsyKey, 'E204');
   } finally {
     await independent.$disconnect();
+    await db.shuttleIgnoredListing.deleteMany({ where: { workspace: name } });
     await db.shuttleTransfer.deleteMany({ where: { workspace: name } });
     await db.shuttleUnlink.deleteMany({ where: { workspace: name } });
     await db.shuttlePreview.deleteMany({ where: { workspace: name } });

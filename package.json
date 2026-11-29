@@ -2,7 +2,9 @@
   "name": "meridian",
   "version": "0.1.0",
   "private": true,
-  "engines": { "node": "22.x" },
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "dev": "vite dev",
     "test:shuttle": "tsx --test tests/shuttle.test.ts",
@@ -24,6 +26,9 @@
     "@sveltejs/kit": "^2.52.2",
     "bcryptjs": "^2.4.3",
     "chart.js": "^4.5.1",
+    "diff": "9.0.0",
+    "entities": "6.0.1",
+    "parse5": "8.0.0",
     "svelte": "^5.53.0",
     "zod": "^4.6.7"
   },

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { Prisma } from '@prisma/client';
 import { db } from '../../db';
-import { differences, fieldKeys, matchCatalog, transferPlan, type Direction, type Difference, type Fields, type Listing } from '../../shuttle/catalog';
+import { differences, fieldKeys, isSoldOut, matchCatalog, transferPlan, type Direction, type Difference, type Fields, type Listing } from '../../shuttle/catalog';
 import { fixtures } from '../../shuttle/fixtures';
 import { allowedTarget, hostedDevelopment } from './target.mjs';
 
@@ -97,6 +97,9 @@ export function confirmPair(workspace: string, shopifyKey: string, etsyKey: stri
       throw new FixtureError('Another Shopify listing already matches this Etsy listing.', 409);
     }
     await tx.shuttleUnlink.deleteMany({ where: { workspace, shopifyKey } });
+    await tx.shuttleIgnoredListing.deleteMany({ where: { workspace, OR: [
+      { side: 'SHOPIFY', key: shopifyKey }, { side: 'ETSY', key: etsyKey }
+    ] } });
     await tx.shuttleMatch.upsert({
       where: { workspace_shopifyKey: { workspace, shopifyKey } }, create: { workspace, shopifyKey, etsyKey }, update: { etsyKey }
     });
@@ -112,6 +115,25 @@ export function unlinkPair(workspace: string, shopifyKey: string) {
       where: { workspace_shopifyKey: { workspace, shopifyKey } }, update: {}, create: { workspace, shopifyKey }
     });
   });
+}
+
+export function ignoreListing(workspace: string, side: Listing['side'], key: string, confirmedSold = false) {
+  return edit(async tx => {
+    const { shopify, etsy, rows } = await catalog(tx, workspace);
+    const listing = (side === 'SHOPIFY' ? shopify : etsy).find(item => item.key === key);
+    if (!listing) throw new FixtureError('Listing is unavailable.', 404);
+    const matched = rows.some(row => row.target && (side === 'SHOPIFY' ? row.item.key === key : row.target.key === key));
+    if (matched) throw new FixtureError('Only listings without a match can be ignored.', 409);
+    if (!isSoldOut(listing) && !confirmedSold) throw new FixtureError('Confirm the sale before ignoring this listing.', 409);
+    const identity = { workspace, side, key };
+    await tx.shuttleIgnoredListing.upsert({
+      where: { workspace_side_key: identity }, create: identity, update: {}
+    });
+  });
+}
+
+export function restoreListing(workspace: string, side: Listing['side'], key: string) {
+  return edit(tx => tx.shuttleIgnoredListing.deleteMany({ where: { workspace, side, key } }));
 }
 
 async function pair(tx: Connection, workspace: string, shopifyKey: string, direction: string) {
@@ -135,7 +157,7 @@ export function createPreview(workspace: string, shopifyKey: string, direction: 
       throw new FixtureError('Select one or more supported fields that differ.');
     }
     const digest = createHash('sha256').update(JSON.stringify([
-      'fixture-v1', workspace, shopifyKey, etsyKey, direction, source.version, target.version, changes.map(c => c.key)
+      'fixture-v2', workspace, shopifyKey, etsyKey, direction, source.version, target.version, changes
     ])).digest('hex');
     return tx.shuttlePreview.upsert({
       where: { id: digest }, update: {}, create: {
@@ -233,6 +255,9 @@ export function applyTransfer(workspace: string, id: string) {
       } } }
     });
     await tx.shuttleUnlink.deleteMany({ where: { workspace, shopifyKey } });
+    await tx.shuttleIgnoredListing.deleteMany({ where: { workspace, OR: [
+      { side: 'SHOPIFY', key: shopifyKey }, { side: 'ETSY', key: etsyKey }
+    ] } });
     await tx.shuttleMatch.upsert({
       where: { workspace_shopifyKey: { workspace, shopifyKey } }, create: { workspace, shopifyKey, etsyKey }, update: { etsyKey }
     });
