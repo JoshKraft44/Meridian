@@ -5,7 +5,7 @@
   import CompareView, { type CompareItem } from './CompareView.svelte';
 
   type Media = { id: string; alt: string | null; url: string; width: number; height: number };
-  type Preset = { id: string; name: string; description: string; prompt: string; builtIn: boolean };
+  type Preset = { id: string; name: string; description: string; prompt: string; kind: string; builtIn: boolean };
   type Generated = {
     id: string;
     presetName: string;
@@ -21,6 +21,7 @@
   };
   type Pending = { tempId: string; presetName: string; error?: string };
   type Count = 'one' | 'pair' | 'set';
+  type Subject = 'antler' | 'chew';
 
   let productId = $derived($page.url.searchParams.get('id'));
 
@@ -53,7 +54,7 @@
   let loadingMore = $state(false);
 
   // Open product
-  let product = $state<{ id: string; title: string; media: Media[] } | null>(null);
+  let product = $state<{ id: string; title: string; variants: string[]; media: Media[] } | null>(null);
   let presets = $state<Preset[]>([]);
   let generated = $state<Generated[]>([]);
   let pending = $state<Pending[]>([]);
@@ -64,6 +65,10 @@
   let showing = $state<{ kind: 'media'; index: number } | { kind: 'generated'; id: string }>({ kind: 'media', index: 0 });
 
   let count = $state<Count>('one');
+  // Dog chew listings get their own scenes, sized from the variant the photo shows
+  let subject = $state<Subject>('antler');
+  let variant = $state('');
+  let visiblePresets = $derived(presets.filter((p) => p.kind === subject));
   const QUALITIES = [
     { value: 'fast-1K', label: 'Fast · 1K', hint: '~8s, quick drafts' },
     { value: 'fast-2K', label: 'Fast · 2K', hint: '~14s' },
@@ -210,13 +215,15 @@
     loadError = '';
     product = null;
     try {
-      const data = await api<{ product: typeof product; presets: Preset[]; generated: Generated[]; defaultCount: Count }>(
+      const data = await api<{ product: typeof product; presets: Preset[]; generated: Generated[]; defaultCount: Count; defaultSubject: Subject }>(
         `/studio/api/product?id=${encodeURIComponent(id)}`
       );
       product = data.product;
       presets = data.presets;
       generated = data.generated;
       count = data.defaultCount;
+      subject = data.defaultSubject;
+      variant = '';
       sourceIndex = 0;
       showing = { kind: 'media', index: 0 };
     } catch (err) {
@@ -383,7 +390,7 @@
     try {
       const image = await api<Generated>('/studio/api/generate', {
         method: 'POST',
-        body: JSON.stringify({ productId: product.id, sourceMediaIds, presetName, prompt, instruction, count, model, imageSize, aspectRatio })
+        body: JSON.stringify({ productId: product.id, sourceMediaIds, presetName, prompt, instruction, count, subject, variant, model, imageSize, aspectRatio })
       });
       pending = pending.filter((p) => p.tempId !== tempId);
       generated = [image, ...generated];
@@ -422,7 +429,7 @@
     try {
       const preset = await api<Preset>('/studio/api/presets', {
         method: 'POST',
-        body: JSON.stringify({ name: saveName || editing.name, description: editing.description, prompt: editorText })
+        body: JSON.stringify({ name: saveName || editing.name, description: editing.description, prompt: editorText, kind: editing.kind })
       });
       presets = [...presets, preset];
       notice = `Saved as "${preset.name}"`;
@@ -907,8 +914,23 @@
             </div>
           </div>
 
+          <div class="grid grid-cols-2 gap-2 text-xs">
+            {#each [['antler', 'Antler'], ['chew', 'Dog chew']] as [value, label]}
+              <button class="py-1.5 rounded-md border {subject === value ? 'border-[var(--accent)] text-text-primary' : 'border-border text-text-muted'}" onclick={() => (subject = value as Subject)}>{label}</button>
+            {/each}
+          </div>
+          {#if subject === 'chew' && product.variants.length}
+            <div class="space-y-1">
+              <label for="studio-variant" class="text-[11px] text-text-muted">Size in this photo</label>
+              <select id="studio-variant" class="input text-xs w-full" bind:value={variant}>
+                <option value="">From the listing title</option>
+                {#each product.variants as v}<option value={v}>{v}</option>{/each}
+              </select>
+            </div>
+          {/if}
+
           <div class="grid grid-cols-3 gap-2 text-xs">
-            {#each [['one', 'Single'], ['pair', 'Pair'], ['set', 'Set']] as [value, label]}
+            {#each [['one', 'Single'], ['pair', 'Pair'], ['set', subject === 'chew' ? 'Pack' : 'Set']] as [value, label]}
               <button class="py-1.5 rounded-md border {count === value ? 'border-[var(--accent)] text-text-primary' : 'border-border text-text-muted'}" onclick={() => (count = value as Count)}>{label}</button>
             {/each}
           </div>
@@ -967,7 +989,7 @@
           </div>
         {:else}
         <div class="space-y-2">
-          {#each presets as p (p.id)}
+          {#each visiblePresets as p (p.id)}
             <div class="card p-3 flex gap-3 items-start">
               <button class="flex-1 text-left disabled:opacity-50" disabled={!source} onclick={() => generate(p.name, promptFor(p))}>
                 <p class="text-sm text-text-primary">
@@ -991,7 +1013,11 @@
               <button class="text-xs text-text-muted" onclick={() => (editing = null)}>Close</button>
             </div>
             <textarea class="input w-full text-xs font-mono leading-relaxed" rows="14" bind:value={editorText}></textarea>
-            <p class="text-[11px] text-text-muted">&#123;antlers&#125; is filled in from Single / Pair / Set.</p>
+            {#if editing.kind === 'chew'}
+              <p class="text-[11px] text-text-muted">&#123;chews&#125; comes from Single / Pair / Pack, &#123;chew&#125; and &#123;dog&#125; from the size.</p>
+            {:else}
+              <p class="text-[11px] text-text-muted">&#123;antlers&#125; is filled in from Single / Pair / Set.</p>
+            {/if}
             <div class="flex flex-wrap gap-2">
               <button class="btn-primary text-xs" onclick={() => { const e = editing!; generate(`${e.name} (edited)`, editorText); }}>Generate with this</button>
               <button class="btn-outline text-xs" onclick={useForSession}>Use for this session</button>

@@ -6,7 +6,7 @@ import { db } from '$lib/db';
 export const POST: RequestHandler = async ({ request, locals }) => {
   if (!locals.user) error(401, 'Unauthorized');
 
-  const { name, description, prompt } = await request.json();
+  const { name, description, prompt, kind } = await request.json();
   if (!name?.trim() || !prompt?.trim()) error(400, 'Name and prompt are required');
 
   const stamp = new Date().toLocaleString('en-CA', {
@@ -19,8 +19,13 @@ export const POST: RequestHandler = async ({ request, locals }) => {
   });
 
   const preset = await db.scenePreset.create({
-    data: { name: `${name.trim()} · ${stamp}`, description: String(description ?? '').trim(), prompt: prompt.trim() },
-    select: { id: true, name: true, description: true, prompt: true, builtIn: true, createdAt: true }
+    data: {
+      name: `${name.trim()} · ${stamp}`,
+      description: String(description ?? '').trim(),
+      prompt: prompt.trim(),
+      kind: kind === 'chew' ? 'chew' : 'antler'
+    },
+    select: { id: true, name: true, description: true, prompt: true, kind: true, builtIn: true, createdAt: true }
   });
   return json(preset);
 };
