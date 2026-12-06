@@ -33,7 +33,7 @@
       return `https://${data.shopDomain}/admin/products/${platformProductId}`;
     }
     if (platform === 'ETSY') {
-      return `https://www.etsy.com/listing/${platformProductId}`;
+      return `https://www.etsy.com/your/shops/me/listing-editor/edit/${platformProductId}`;
     }
     return null;
   }
@@ -308,7 +308,7 @@
                     rel="noopener"
                     class="inline-flex items-center gap-1 text-xs text-text-muted hover:text-text-secondary transition-colors duration-150"
                   >
-                    View on {data.linked.platform.toLowerCase()}
+                    {data.linked.platform === 'ETSY' ? 'Edit on Etsy' : `View on ${data.linked.platform.toLowerCase()}`}
                     <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                       <path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
                     </svg>
