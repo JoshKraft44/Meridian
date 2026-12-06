@@ -5,7 +5,7 @@
   import RowMenu from '$lib/components/shuttle/RowMenu.svelte';
   import DescriptionDiff from '$lib/components/shuttle/DescriptionDiff.svelte';
   import type { PageProps } from './$types';
-  import { compareImages, displayValue, type Direction, type FieldKey, type Listing } from '$lib/shuttle/catalog';
+  import { adminListingUrl, compareImages, displayValue, type Direction, type FieldKey, type Listing } from '$lib/shuttle/catalog';
 
   let { data, form }: PageProps = $props();
   const stores = [{ id: 'all', name: 'All listings' }, { id: 'shopify', name: 'Shopify' }, { id: 'etsy', name: 'Etsy' }];
@@ -23,6 +23,7 @@
   const stock = (item: Listing) => item.fields.inventory == null ? 'Stock unknown' : item.fields.inventory + ' in stock';
   const listingState = (item: Listing) => item.state?.replaceAll('_', ' ') ?? 'Status unknown';
   const quantity = (n: number | null) => n == null ? 'Unknown' : n;
+  const listingUrl = (item: Listing | null) => item ? (data.live ? adminListingUrl(item, data.shopifyAdminStore) : item.url) : null;
   let sourceName = $derived(data.direction === 'SHOPIFY_TO_ETSY' ? 'Shopify' : 'Etsy');
   let targetName = $derived(data.direction === 'SHOPIFY_TO_ETSY' ? 'Etsy' : 'Shopify');
   let selected = $state<FieldKey[]>([]);
@@ -154,10 +155,10 @@
                 {:else if !row.ignored}
                   <a class="btn-outline" href={link({ item: row.id, pane: 'create', direction: row.shopify ? 'SHOPIFY_TO_ETSY' : 'ETSY_TO_SHOPIFY' })}>Create in {row.shopify ? 'Etsy' : 'Shopify'}</a>
                 {/if}
-                {#if row.shopify?.url || row.etsy?.url}
+                {#if listingUrl(row.shopify) || listingUrl(row.etsy)}
                   <RowMenu id={'view-' + row.id} label="View">
-                    {#if row.shopify?.url}<a href={row.shopify.url} target="_blank" rel="noopener noreferrer">View on Shopify</a>{/if}
-                    {#if row.etsy?.url}<a href={row.etsy.url} target="_blank" rel="noopener noreferrer">View on Etsy</a>{/if}
+                    {#if listingUrl(row.shopify)}<a href={listingUrl(row.shopify) ?? undefined} target="_blank" rel="noopener noreferrer">{data.live ? 'Edit' : 'View'} on Shopify</a>{/if}
+                    {#if listingUrl(row.etsy)}<a href={listingUrl(row.etsy) ?? undefined} target="_blank" rel="noopener noreferrer">{data.live ? 'Edit' : 'View'} on Etsy</a>{/if}
                   </RowMenu>
                 {/if}
                 {#if row.canIgnore || row.ignored}
@@ -208,7 +209,7 @@
                 {#if item.importedAt}<small>Last catalog read {time(item.importedAt)}</small>{/if}
                 {#if item.transferredAt}<small>Transferred {time(item.transferredAt)}</small>{/if}
                 {#if item.shippingNote}<small>{item.shippingNote}</small>{/if}
-                {#if item.url}<a href={item.url} target="_blank" rel="noreferrer">Open on {names[item.side]}</a>{/if}
+                {#if listingUrl(item)}<a href={listingUrl(item) ?? undefined} target="_blank" rel="noreferrer">{data.live ? 'Edit' : 'Open'} on {names[item.side]}</a>{/if}
               </div>{/if}
             {/each}
           </div>

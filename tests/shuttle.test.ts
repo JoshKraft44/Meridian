@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
-import { compareImages, differences, matchCatalog, variantPairs } from '../src/lib/shuttle/catalog';
+import { adminListingUrl, compareImages, differences, matchCatalog, variantPairs } from '../src/lib/shuttle/catalog';
 import { quickEditVersion } from '../src/lib/shuttle/quick-edit';
 import { fixtures } from '../src/lib/shuttle/fixtures';
 import { applyPreview, applyTransfer, confirmPair, createPreview, createTransfer, ignoreListing, saveQuickEdit, openWorkspace, readNotice, restoreListing, unlinkPair, workspaceView } from '../src/lib/server/shuttle/workspace';
@@ -12,6 +12,13 @@ import { etsyRead } from '../src/lib/server/shuttle/etsy-read.mjs';
 
 const shopify = fixtures.filter(f => f.side === 'SHOPIFY'), etsy = fixtures.filter(f => f.side === 'ETSY');
 const main = shopify[0], target = etsy[0];
+
+test('listing management links use platform IDs', () => {
+  assert.equal(adminListingUrl({ side: 'SHOPIFY', key: '15408628990274' }, 'd4ae1a'), 'https://admin.shopify.com/store/d4ae1a/products/15408628990274');
+  assert.equal(adminListingUrl({ side: 'ETSY', key: '1827163221' }, 'd4ae1a'), 'https://www.etsy.com/your/shops/me/listing-editor/edit/1827163221#media');
+  assert.equal(adminListingUrl({ side: 'SHOPIFY', key: 'bad/id' }, 'd4ae1a'), null);
+  assert.equal(adminListingUrl({ side: 'SHOPIFY', key: '123' }, 'bad/store'), null);
+});
 
 test('matches require unique, consistent listing IDs, image IDs or SKUs', () => {
   const rows = matchCatalog(shopify, etsy);

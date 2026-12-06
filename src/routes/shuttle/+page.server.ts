@@ -1,4 +1,5 @@
 import { error, fail, redirect } from '@sveltejs/kit';
+import { env } from '$env/dynamic/private';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
 import { db } from '$lib/db';
 import { differences, isSoldOut, transferPlan, variantPairs, type Direction, type Difference, type Listing, type Side } from '$lib/shuttle/catalog';
@@ -119,6 +120,7 @@ export const load: PageServerLoad = async event => {
     quickDraftStale: !!draft && draft.revision !== quickRevision, quickSaved: params.get('saved') === 'quick-edit',
     destinationProfiles, chosenProfile, entries: filtered.slice((page - 1) * pageSize, page * pageSize), matched: paired.size, reviewCount: activeEntries.filter(r => r.status === 'review').length, total: activeEntries.length, filtered: filtered.length,
     selected, query, view, match, state, group, groups, sort, discrepancy, changed, page, pageCount, live, hosted, connected: !!grant,
+    shopifyAdminStore: env.SHOPIFY_ADMIN_STORE ?? 'd4ae1a',
     direction, source, target, diff, expected, pane: params.get('pane'), options: options.map(i => ({ key: i.key, title: i.fields.title })),
     lastCheck: lastCheck ? { checkedAt: lastCheck.checkedAt.toISOString(), report: lastCheck.report } : null,
     notices: fixtures?.notices ?? [], sales, imports, polls,

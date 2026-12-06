@@ -35,6 +35,12 @@ export type Listing = {
   shippingNote?: string;
 
 };
+export function adminListingUrl(listing: Pick<Listing, 'side' | 'key'>, shopifyStore: string): string | null {
+  if (!/^\d+$/.test(listing.key)) return null;
+  if (listing.side === 'ETSY') return `https://www.etsy.com/your/shops/me/listing-editor/edit/${listing.key}#media`;
+  if (!/^[a-z0-9-]+$/i.test(shopifyStore)) return null;
+  return `https://admin.shopify.com/store/${shopifyStore}/products/${listing.key}`;
+}
 export function isSoldOut(listing: Listing) {
   return listing.state === 'sold_out' || (listing.fields.inventory != null && listing.fields.inventory <= 0);
 }
