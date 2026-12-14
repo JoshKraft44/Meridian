@@ -103,7 +103,43 @@ function chewScene(text: string) {
   return `Create a new photograph of the antler dog chews from the reference photo ${text}\n\n${CHEW_FIDELITY}\n\n${CHEW_FINISH}`;
 }
 
+// Touch-ups of the existing listing photos: same table, same pile, same angle. The originals
+// sit on a wood table in front of a wrinkled bedsheet with uneven light, so that's what gets fixed.
+export const RETOUCH_LEAD = 'Retouch the first reference photo';
+
+function chewRefine(tape: string) {
+  return `${RETOUCH_LEAD} into a cleaner version of the same listing photo. It must read as the same photo, taken again by a better photographer a moment later, not as a new scene.
+
+Keep exactly as it is: the camera angle, height and framing, the wooden table with its grain and colour, and {chews} in the same positions, the same arrangement and the same pose, touching or overlapping each other the same way. Do not zoom in or out, crop, tilt or recompose. Every piece in the photo stays in frame, including pieces cut off at the edges, and is cut off the same way.
+
+What this listing sells: {chew}
+
+Improve only these things:
+- The backdrop: if wrinkled fabric shows behind the table, it becomes a smooth, evenly lit plain off-white backdrop with no folds, creases or seams. If the photo shows only the table, do not add a backdrop or anything else.
+- The light: soft and even across the table, gentle natural shadows under the chews, no harsh glare and no blown-out highlights.
+- The colour: neutral white balance, true-to-life antler and wood colours, not oversaturated or orange.
+- The focus: every chew sharp.
+- Clean-up: remove price stickers, handwritten numbers, dust and any stray clutter on the table.
+- ${tape}
+
+Reproduce every chew exactly as photographed: the same shapes, cut style, lengths and thickness, the same saw-cut ends and exposed marrow, and the same colour, texture, cracks and staining. Do not add, remove, duplicate, move or reshape any piece.
+
+${WEAR}
+
+Photorealistic. No people, no hands, no text, no logos, no watermarks.`;
+}
+
 const BUILT_IN_CHEWS = [
+  {
+    name: 'Refined listing photo',
+    description: 'Same table and pile, smooth backdrop, even light, tape measure kept',
+    prompt: chewRefine('The tape measure: if there is one, keep it exactly where it is, at the same length, with its markings and numbers unchanged and readable. It shows buyers the real size.')
+  },
+  {
+    name: 'Refined, no tape measure',
+    description: 'Same as refined, with the tape measure taken out',
+    prompt: chewRefine('The tape measure: remove it and fill in the wood table where it was. Every chew stays exactly where and how it lies, without turning, moving or shortening any piece. If the tape lay across a chew, rebuild only the hidden part of that chew so it matches its visible parts.')
+  },
   {
     name: 'Dog with a chew',
     description: 'A dog sized to the chew, gnawing one end on a living room rug',
@@ -239,8 +275,10 @@ export function chewDetails(title: string, variant?: string | null) {
 }
 
 // Amend mode: change an existing listing photo instead of building a new scene around the antler
+const EDIT_LEAD = 'Edit the first reference photo';
+
 export function editPrompt(instruction: string) {
-  return `Edit the first reference photo. Make this change and nothing else:\n${instruction.trim()}\n\nKeep everything the change doesn't mention as it is in the photo: the framing, the background, the lighting and every object in it.\n\nThe antler must stay exactly as photographed unless the change is about the antler itself. Reproduce {antlers} with the same silhouette, the same number, length and curvature of every tine, the same burr, and the same colour, texture, cracks, chips and staining. Do not add, remove, duplicate, mirror or reshape any antler or tine.\n\n${WEAR}\n\nPhotorealistic. No text, no logos, no watermarks.`;
+  return `${EDIT_LEAD}. Make this change and nothing else:\n${instruction.trim()}\n\nKeep everything the change doesn't mention as it is in the photo: the framing, the background, the lighting and every object in it.\n\nThe antler must stay exactly as photographed unless the change is about the antler itself. Reproduce {antlers} with the same silhouette, the same number, length and curvature of every tine, the same burr, and the same colour, texture, cracks, chips and staining. Do not add, remove, duplicate, mirror or reshape any antler or tine.\n\n${WEAR}\n\nPhotorealistic. No text, no logos, no watermarks.`;
 }
 
 export function buildPrompt(
@@ -315,6 +353,17 @@ export async function loadProduct(productId: string) {
   };
 }
 
+// Gemini only takes these shapes
+const GEMINI_RATIOS = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9'];
+
+function closestRatio(width: number, height: number) {
+  const diff = (r: string) => {
+    const [w, h] = r.split(':').map(Number);
+    return Math.abs(Math.log(w / h) - Math.log(width / height));
+  };
+  return GEMINI_RATIOS.reduce((best, r) => (diff(r) < diff(best) ? r : best));
+}
+
 async function fetchReference(url: string) {
   const sized = `${url}${url.includes('?') ? '&' : '?'}width=1536&format=pjpg`;
   const res = await fetch(sized, { headers: { Accept: 'image/jpeg' } });
@@ -348,13 +397,16 @@ export async function generateScene(opts: {
   if (sources.length === 0) throw new Error('Pick a photo to generate from');
 
   const prompt = buildPrompt(opts.prompt, opts.count, sources.length - 1, chew);
+  // A retouch in a different shape than the original gets reframed, so it keeps the photo's ratio
+  const retouch = opts.prompt.startsWith(RETOUCH_LEAD) || opts.prompt.startsWith(EDIT_LEAD);
+  const aspectRatio = retouch ? closestRatio(sources[0].width, sources[0].height) : opts.aspectRatio;
   const images = await Promise.all(sources.map((m) => fetchReference(m.url)));
   const out = await generateImage({
     apiKey: env.GEMINI_API_KEY,
     model: opts.model,
     prompt,
     images,
-    aspectRatio: opts.aspectRatio,
+    aspectRatio,
     imageSize: opts.imageSize
   });
 
@@ -366,7 +418,7 @@ export async function generateScene(opts: {
       prompt,
       model: opts.model,
       imageSize: opts.imageSize,
-      aspectRatio: opts.aspectRatio,
+      aspectRatio,
       bytes: out.bytes,
       mimeType: out.mimeType
     },

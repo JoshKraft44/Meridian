@@ -942,8 +942,8 @@
               {/each}
             </select>
           </div>
-          <div class="grid grid-cols-3 gap-2 text-xs">
-            {#each ['4:5', '1:1', '3:4'] as ratio}
+          <div class="grid grid-cols-4 gap-2 text-xs">
+            {#each ['4:5', '1:1', '3:4', '4:3'] as ratio}
               <button class="py-1.5 rounded-md border {aspectRatio === ratio ? 'border-[var(--accent)] text-text-primary' : 'border-border text-text-muted'}" onclick={() => (aspectRatio = ratio)}>{ratio}</button>
             {/each}
           </div>

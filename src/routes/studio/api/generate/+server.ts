@@ -4,7 +4,7 @@ import { editPrompt, generateScene, type AntlerCount, type Subject } from '$lib/
 import { IMAGE_MODELS, sizeFor, type ImageModel } from '$lib/server/gemini';
 
 const COUNTS: AntlerCount[] = ['one', 'pair', 'set'];
-const RATIOS = ['4:5', '1:1', '3:4'];
+const RATIOS = ['4:5', '1:1', '3:4', '4:3'];
 
 export const POST: RequestHandler = async ({ request, locals }) => {
   if (!locals.user) error(401, 'Unauthorized');
