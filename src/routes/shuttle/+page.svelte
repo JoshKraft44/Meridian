@@ -378,7 +378,8 @@
     background: var(--canvas);
     color: var(--text);
     color-scheme: dark;
-    min-height: 100vh;
+    zoom: .9;
+    min-height: calc(100vh / .9);
     font-size: .9375rem;
     line-height: 1.5;
   }

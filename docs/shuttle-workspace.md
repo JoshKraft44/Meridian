@@ -2,7 +2,7 @@
 
 The Shuttle tab opens the live development catalog. All listings represents each matched pair once and includes listings available on only one platform. Shopify and Etsy change the search, state and organization filters. Both storefronts remain visible on a pair. Use the updated-date sort for either platform or sort by title. Inventory counts may be unavailable for untracked listings. Creation, last catalog read and transfer dates appear in listing details.
 
-Use **Quick Edit** to set a listing’s quantity or status. A matched row shows both storefronts, with separate inputs for variants where available. Save keeps the popup open. Close it with **×**, Escape or a click outside. In Fixtures, Save updates the catalog. In the live catalog, Save draft records the intended changes in Meridian for review.
+Use **Quick Edit** to set a listing’s title, quantity or status. A matched row shows both storefronts, with separate inputs for variants where available. Save keeps the popup open. Close it with **×**, Escape or a click outside. In Fixtures, Save updates the catalog. In the live catalog, Save draft records the intended changes in Meridian for review.
 
 Use **View** to open a listing on either storefront in a new tab. When a listing sold before it was copied, use **Ignore** in its row or open its details to confirm the sale if stock does not show it as sold out. Use **Match → Ignored** to find and restore these listings. A matched pair returns to the normal catalog.
 

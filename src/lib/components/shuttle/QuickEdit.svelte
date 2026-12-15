@@ -36,7 +36,10 @@
       {@const status = editableStatus(listing.state)}
       <fieldset>
         <legend><span><StoreBadge side={listing.side} decorative /> {names[listing.side]}</span></legend>
-        {#if listings.length === 2}<p class="title">{listing.fields.title}</p>{/if}
+        <label>Title
+          <input class="input" type="text" name={listing.side + ':title'} value={edits?.title ?? listing.fields.title} required />
+          {#if edits?.title !== undefined}<small class="current-title">Current: {listing.fields.title}</small>{/if}
+        </label>
         <label>Status
           <select class="input" aria-label="Status" name={listing.side + ':status'} value={edits?.status ?? status}>
             {#if !status}<option value="">{listing.state ? title(listing.state) : 'Unknown'}</option>{/if}
@@ -69,7 +72,7 @@
   .input:disabled { color: var(--muted); }
   .input::placeholder, small, .note { color: var(--muted); }
   small { display: block; margin-top: .25rem; }
-  .title { overflow-wrap: anywhere; color: var(--secondary); font-size: .865rem; margin-bottom: .2rem; }
+  .current-title { overflow-wrap: anywhere; }
   .note, .notice { font-size: .875rem; margin-bottom: .65rem; }
   fieldset .note { margin: .75rem 0 0; }
   .notice { color: #b1d9c2; }

@@ -150,6 +150,14 @@ export function saveQuickEdit(workspace: string, item: string, revision: string,
     }
 
     const changes = listings.flatMap(listing => {
+      const enteredTitle = form.get(listing.side + ':title');
+      if (enteredTitle !== null && (typeof enteredTitle !== 'string' || !enteredTitle.trim())) {
+        throw new FixtureError('Enter a listing title.');
+      }
+      const title = enteredTitle !== null && enteredTitle !== listing.fields.title ? enteredTitle : undefined;
+      if (title && listing.side === 'ETSY' && [...title].length > 140) {
+        throw new FixtureError('Etsy titles cannot exceed 140 characters.');
+      }
       const selected = form.get(listing.side + ':status');
       if (selected && !editStatuses.includes(selected as EditStatus)) throw new FixtureError('Choose a valid listing status.');
       const status = selected && selected !== editableStatus(listing.state) ? selected as EditStatus : undefined;
@@ -164,8 +172,8 @@ export function saveQuickEdit(workspace: string, item: string, revision: string,
         }
         return amount === quantity.value ? [] : [[quantity.key, amount]];
       }));
-      if (!status && !Object.keys(quantities).length) return [];
-      return [{ side: listing.side, ...(status ? { status } : {}), quantities }] satisfies QuickEditChange[];
+      if (!title && !status && !Object.keys(quantities).length) return [];
+      return [{ side: listing.side, ...(title ? { title } : {}), ...(status ? { status } : {}), quantities }] satisfies QuickEditChange[];
     });
     if (workspace.startsWith('live/')) {
       if (changes.length) {
@@ -182,6 +190,7 @@ export function saveQuickEdit(workspace: string, item: string, revision: string,
     for (const change of changes) {
       const listing = listings.find(listing => listing.side === change.side)!;
       const fields = { ...listing.fields } as FixtureFields;
+      if (change.title !== undefined) fields.title = change.title;
       if (change.status) fields._transfer = { ...fields._transfer,
         state: change.status === 'inactive' && listing.side === 'SHOPIFY' ? 'archived' : change.status };
       if (change.quantities.total !== undefined) {

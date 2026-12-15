@@ -2,7 +2,7 @@ import type { Listing, Side } from './catalog';
 
 export const editStatuses = ['active', 'draft', 'inactive'] as const;
 export type EditStatus = typeof editStatuses[number];
-export type QuickEditChange = { side: Side; status?: EditStatus; quantities: Record<string, number> };
+export type QuickEditChange = { side: Side; title?: string; status?: EditStatus; quantities: Record<string, number> };
 
 export function editableStatus(status?: string): EditStatus | '' {
   if (status === 'archived') return 'inactive';

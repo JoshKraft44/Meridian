@@ -144,8 +144,17 @@ test('Postgres TLS, selection, concurrency, stale previews and notifications sur
     const pairRevision = quickEditVersion([row.item, row.target!]);
     const edits = new FormData();
     edits.set('SHOPIFY:status', 'draft');
+    edits.set('SHOPIFY:title', '  ');
+    edits.set('ETSY:title', 'Updated Etsy title');
     edits.set('SHOPIFY:quantity:total', '6');
     edits.set('ETSY:status', 'inactive');
+    edits.set('ETSY:quantity:total', '0');
+    await assert.rejects(saveQuickEdit(name, 'S101', pairRevision, edits), /title/i);
+    assert.notEqual((await workspaceView(name)).etsy.find(item => item.key === 'E201')?.fields.title, 'Updated Etsy title');
+    edits.set('SHOPIFY:title', 'Updated Shopify title');
+    edits.set('ETSY:title', 'x'.repeat(141));
+    await assert.rejects(saveQuickEdit(name, 'S101', pairRevision, edits), /title/i);
+    edits.set('ETSY:title', 'Updated Etsy title');
     edits.set('ETSY:quantity:total', '-1');
     await assert.rejects(saveQuickEdit(name, 'S101', pairRevision, edits), /whole quantity/);
     assert.equal((await workspaceView(name)).shopify.find(item => item.key === 'S101')?.fields.inventory, 4);
@@ -154,8 +163,10 @@ test('Postgres TLS, selection, concurrency, stale previews and notifications sur
     await assert.rejects(saveQuickEdit(name, 'S101', pairRevision, edits), /changed/);
     const saved = await workspaceView(name);
     assert.equal(saved.shopify.find(item => item.key === 'S101')?.state, 'draft');
+    assert.equal(saved.shopify.find(item => item.key === 'S101')?.fields.title, 'Updated Shopify title');
     assert.equal(saved.shopify.find(item => item.key === 'S101')?.fields.inventory, 6);
     assert.equal(saved.etsy.find(item => item.key === 'E201')?.state, 'inactive');
+    assert.equal(saved.etsy.find(item => item.key === 'E201')?.fields.title, 'Updated Etsy title');
     assert.equal(saved.etsy.find(item => item.key === 'E201')?.fields.inventory, 0);
     const multi = saved.rows.find(row => row.item.key === 'S104')!;
     const variant = new FormData();
