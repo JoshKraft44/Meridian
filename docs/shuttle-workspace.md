@@ -4,7 +4,9 @@ The Shuttle tab opens the live development catalog. All listings represents each
 
 Use **Quick Edit** to set a listing’s title, quantity or status. A matched row shows both storefronts, with separate inputs for variants where available. Save keeps the popup open. Close it with **×**, Escape or a click outside. In Fixtures, Save updates the catalog. In the live catalog, Save draft records the intended changes in Meridian for review.
 
-Use **View** to open a listing on either storefront in a new tab. When a listing sold before it was copied, use **Ignore** in its row or open its details to confirm the sale if stock does not show it as sold out. Use **Match → Ignored** to find and restore these listings. A matched pair returns to the normal catalog.
+Use **View** to open a listing on either storefront in a new tab. When a listing sold before it was copied, use **Ignore** in its row or open its details to confirm the sale if stock does not show it as sold out. Use **Match → Ignored** to find and restore these listings.
+
+When both listings in an automatic match were excluded in the original Shuttle, they appear together under **Ignored**. **Restore pair** returns both listings to the catalog and preserves the link. A match with only one excluded listing stays visible. Confirming a match manually clears both exclusions.
 
 ## Matching and updates
 

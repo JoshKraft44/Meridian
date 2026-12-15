@@ -39,7 +39,7 @@ try:
         expect(page.get_by_role("heading", name="Catalog matching")).to_be_visible()
         entries = page.locator("tbody tr")
         expect(entries).to_have_count(9)
-        setup_urls = """import {PrismaClient} from '@prisma/client'; const db=new PrismaClient();
+        setup_catalog = """import {PrismaClient} from '@prisma/client'; const db=new PrismaClient();
         const workspace=process.env.ADMIN_USERNAME; if(!workspace.startsWith('browser-fixture-')) throw Error('Unexpected test user');
         for(const [side,key,url] of [
             ['SHOPIFY','S101','https://shop.example.test/products/bottle-opener'],
@@ -50,10 +50,29 @@ try:
             const record=await db.shuttleFixture.findUniqueOrThrow({where});
             await db.shuttleFixture.update({where,data:{fields:{...record.fields,_transfer:{url}}}});
         }
+        await db.shuttleIgnoredListing.createMany({data:[
+            {workspace,side:'SHOPIFY',key:'S101'},
+            {workspace,side:'ETSY',key:'E201'},
+            {workspace,side:'ETSY',key:'E202'}
+        ]});
         await db.$disconnect();"""
-        subprocess.run(["node", "--input-type=module", "-e", setup_urls], env=env, check=True)
+        subprocess.run(["node", "--input-type=module", "-e", setup_catalog], env=env, check=True)
         page.reload()
+        expect(entries).to_have_count(8)
+        expect(page.locator(".summary")).to_contain_text("2 matched · 2 need review · 8 entries")
+        expect(entries.filter(has_text="S101")).to_have_count(0)
+        expect(entries.filter(has_text="E202")).to_contain_text("Matched")
+        page.goto(base + "/shuttle?store=etsy&status=ignored")
+        expect(entries).to_have_count(1)
+        expect(entries.first).to_contain_text("S101")
+        expect(entries.first).to_contain_text("E201")
+        entries.first.get_by_role("button", name="Restore pair").click()
+        expect(entries).to_have_count(0)
+        page.goto(base + "/shuttle")
+        expect(entries).to_have_count(9)
         opener = entries.filter(has_text="S101")
+        expect(opener).to_contain_text("Matched")
+        expect(opener).to_contain_text("E201")
         expect(opener.get_by_role("img", name="Shopify", exact=True)).to_be_visible()
         expect(opener.get_by_role("img", name="Etsy", exact=True)).to_be_visible()
         opener.get_by_role("button", name="View", exact=True).click()

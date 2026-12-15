@@ -56,7 +56,8 @@ export const load: PageServerLoad = async event => {
   ].map(row => {
     const item = row.shopify ?? row.etsy!;
     const canIgnore = row.status !== 'matched' && isSoldOut(item);
-    return { ...row, canIgnore, ignored: row.status !== 'matched' && ignored.has(item.side + '/' + item.key) };
+    const isIgnored = [row.shopify, row.etsy].every(listing => !listing || ignored.has(listing.side + '/' + listing.key));
+    return { ...row, canIgnore, ignored: isIgnored };
   });
   const activeEntries = entries.filter(row => !row.ignored);
   const query = (params.get('q') ?? '').trim().slice(0, 160);
@@ -118,7 +119,9 @@ export const load: PageServerLoad = async event => {
   return {
     quickListings, quickRevision, quickDraft: draft?.revision === quickRevision ? draft.changes as unknown as QuickEditChange[] : [],
     quickDraftStale: !!draft && draft.revision !== quickRevision, quickSaved: params.get('saved') === 'quick-edit',
-    destinationProfiles, chosenProfile, entries: filtered.slice((page - 1) * pageSize, page * pageSize), matched: paired.size, reviewCount: activeEntries.filter(r => r.status === 'review').length, total: activeEntries.length, filtered: filtered.length,
+    destinationProfiles, chosenProfile, entries: filtered.slice((page - 1) * pageSize, page * pageSize),
+    matched: activeEntries.filter(r => r.status === 'matched').length, reviewCount: activeEntries.filter(r => r.status === 'review').length,
+    total: activeEntries.length, filtered: filtered.length,
     selected, query, view, match, state, group, groups, sort, discrepancy, changed, page, pageCount, live, hosted, connected: !!grant,
     shopifyAdminStore: env.SHOPIFY_ADMIN_STORE ?? 'd4ae1a',
     direction, source, target, diff, expected, pane: params.get('pane'), options: options.map(i => ({ key: i.key, title: i.fields.title })),
@@ -164,7 +167,7 @@ export const actions: Actions = {
     location(url, { pane: '', item: '' });
   }),
   restore: action(async (name, data, url) => {
-    await restoreListing(matchWorkspace(name, isLive(url, name)), listingSide(data), String(data.get('key')));
+    await restoreListing(matchWorkspace(name, isLive(url, name)), listingSide(data), String(data.get('key')), String(data.get('pairedEtsy') ?? ''));
     location(url, { pane: '', item: '' });
   }),
   quickEdit: action(async (name, data, url) => {

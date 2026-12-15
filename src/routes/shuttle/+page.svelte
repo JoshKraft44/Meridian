@@ -73,6 +73,12 @@
 </script>
 
 <svelte:head><title>Shuttle · Meridian</title></svelte:head>
+{#snippet listingKeys(shopify: Listing | null, etsy: Listing | null)}
+  {@const item = shopify ?? etsy!}
+  <input type="hidden" name="side" value={item.side} /><input type="hidden" name="key" value={item.key} />
+  {#if shopify && etsy}<input type="hidden" name="pairedEtsy" value={etsy.key} />{/if}
+{/snippet}
+
 <div class="shuttle">
 <header class="top">
   <a class="brand" href="/"><strong>Meridian</strong><small>Antler Addiction</small></a>
@@ -136,7 +142,7 @@
                   {:else}<small>—</small>{/if}
                 </td>
               {/each}
-              <td><span class="match" class:matched={row.status === 'matched'} class:review={row.status === 'review' && !row.ignored}>{row.ignored ? 'Ignored' : statuses[row.status]}</span>
+              <td><span class="match" class:matched={row.status === 'matched' && !row.ignored} class:review={row.status === 'review' && !row.ignored}>{row.ignored ? 'Ignored' : statuses[row.status]}</span>
                 <div class="badges">
                   {#if row.etsy}<StoreBadge side="ETSY" />{/if}
                   {#if row.etsy && row.shopify}<span aria-hidden="true">+</span>{/if}
@@ -146,7 +152,7 @@
               </td>
               <td><div class="row-actions">
                 <a class="btn-outline" href={link({ item: row.id, pane: 'quick-edit' })} data-sveltekit-noscroll>Quick Edit</a>
-                {#if row.shopify && row.etsy}
+                {#if row.shopify && row.etsy && !row.ignored}
                   <a class="btn-outline" href={link({ item: row.id, pane: 'diff', direction: data.view === 'shopify' ? 'SHOPIFY_TO_ETSY' : 'ETSY_TO_SHOPIFY' })}>Diff</a>
                   <RowMenu id={'update-' + row.id} label="Update">
                     <a href={link({ item: row.id, pane: 'update', direction: 'ETSY_TO_SHOPIFY' })} onclick={closeMenu}>Update in Shopify</a>
@@ -163,8 +169,8 @@
                 {/if}
                 {#if row.canIgnore || row.ignored}
                   <form method="POST" action={action(row.ignored ? 'restore' : 'ignore')}>
-                    <input type="hidden" name="side" value={primary.side} /><input type="hidden" name="key" value={primary.key} />
-                    <button class="quiet" title={row.ignored ? 'Return to the match queue' : 'Hide a sold-out listing that was never copied'}>{row.ignored ? 'Restore' : 'Ignore'}</button>
+                    {@render listingKeys(row.shopify, row.etsy)}
+                    <button class="quiet" title={row.ignored ? 'Return to the catalog' : 'Hide a sold-out listing that was never copied'}>{row.status === 'matched' ? 'Restore pair' : row.ignored ? 'Restore' : 'Ignore'}</button>
                   </form>
                 {:else if row.status !== 'matched'}
                   <a class="quiet" href={link({ item: row.id, pane: 'details' })}>Match</a>
@@ -214,14 +220,13 @@
             {/each}
           </div>
           <p>{row.reason}{row.candidates.length ? ' · Candidates: ' + row.candidates.join(', ') : ''}</p>
-          {#if row.status !== 'matched'}
-            {@const item = row.shopify ?? row.etsy!}
+          {#if row.status !== 'matched' || row.ignored}
             <form method="POST" action={action(row.ignored ? 'restore' : 'ignore')} class="ignore">
-              <input type="hidden" name="side" value={item.side} /><input type="hidden" name="key" value={item.key} />
+              {@render listingKeys(row.shopify, row.etsy)}
               {#if !row.canIgnore && !row.ignored}
                 <label><input type="checkbox" name="confirmedSold" required /> This item sold and was never listed on the other storefront.</label>
               {/if}
-              <button class="btn-outline">{row.ignored ? 'Restore listing' : 'Ignore listing'}</button>
+              <button class="btn-outline">{row.status === 'matched' ? 'Restore pair' : row.ignored ? 'Restore listing' : 'Ignore listing'}</button>
               {#if row.canIgnore && !row.ignored}<small>Hide this sold-out listing if it was never listed on the other storefront.</small>{/if}
             </form>
           {/if}
@@ -231,7 +236,7 @@
               <option value="">Choose listing</option>{#each data.options as item}<option value={item.key}>{item.key} · {item.title}</option>{/each}
             </select></label><button class="btn-primary">Confirm match</button>
           </form>{/if}
-          {#if row.shopify && row.etsy}<form method="POST" action={action('unlink')}><input type="hidden" name="item" value={row.shopify.key} /><button class="btn-outline">Unlink match</button></form>{/if}
+          {#if row.shopify && row.etsy && !row.ignored}<form method="POST" action={action('unlink')}><input type="hidden" name="item" value={row.shopify.key} /><button class="btn-outline">Unlink match</button></form>{/if}
         {:else if data.pane === 'create' && data.source && data.proposedTransfer}
           <h3>New draft</h3>
           {#if data.destinationProfiles.length && !data.transfer}

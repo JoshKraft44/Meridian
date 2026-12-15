@@ -135,8 +135,18 @@ export function ignoreListing(workspace: string, side: Listing['side'], key: str
   });
 }
 
-export function restoreListing(workspace: string, side: Listing['side'], key: string) {
-  return edit(tx => tx.shuttleIgnoredListing.deleteMany({ where: { workspace, side, key } }));
+export function restoreListing(workspace: string, side: Listing['side'], key: string, pairedEtsy = '') {
+  return edit(async tx => {
+    const listings = [{ side, key }];
+    if (pairedEtsy) {
+      const { rows } = await catalog(tx, workspace);
+      if (side !== 'SHOPIFY' || !rows.some(row => row.item.key === key && row.target?.key === pairedEtsy)) {
+        throw new FixtureError('This match changed. Refresh before restoring the pair.', 409);
+      }
+      listings.push({ side: 'ETSY', key: pairedEtsy });
+    }
+    return tx.shuttleIgnoredListing.deleteMany({ where: { workspace, OR: listings } });
+  });
 }
 
 export function saveQuickEdit(workspace: string, item: string, revision: string, form: FormData) {

@@ -105,6 +105,17 @@ test('Postgres TLS, selection, concurrency, stale previews and notifications sur
     assert.equal(await independent.shuttleIgnoredListing.count({ where: { workspace: name } }), 1);
     await restoreListing(name, 'ETSY', 'E206');
     assert.equal(await independent.shuttleIgnoredListing.count({ where: { workspace: name } }), 0);
+    await independent.shuttleIgnoredListing.createMany({ data: [
+      { workspace: name, side: 'SHOPIFY', key: 'S101' }, { workspace: name, side: 'ETSY', key: 'E201' },
+      { workspace: name, side: 'ETSY', key: 'E202' }
+    ] });
+    await assert.rejects(restoreListing(name, 'SHOPIFY', 'S101', 'E202'), /match changed/);
+    assert.equal(await independent.shuttleIgnoredListing.count({ where: { workspace: name } }), 3);
+    assert.equal((await restoreListing(name, 'SHOPIFY', 'S101', 'E201')).count, 2);
+    assert.equal((await restoreListing(name, 'SHOPIFY', 'S101', 'E201')).count, 0);
+    assert.equal((await independent.shuttleIgnoredListing.findFirstOrThrow({ where: { workspace: name } })).key, 'E202');
+    assert.equal((await workspaceView(name)).rows.find(row => row.item.key === 'S101')?.target?.key, 'E201');
+    await restoreListing(name, 'ETSY', 'E202');
     await assert.rejects(createPreview(name, 'S104', 'SHOPIFY_TO_ETSY', ['title']), /unique match/);
     await confirmPair(name, 'S104', 'E204');
     await assert.rejects(confirmPair(name, 'S105', 'E204'), /already matches/);
