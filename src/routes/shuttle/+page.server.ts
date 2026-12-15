@@ -26,6 +26,18 @@ function listingSide(form: FormData): Side {
   if (side !== 'SHOPIFY' && side !== 'ETSY') throw new FixtureError('Choose a storefront.');
   return side;
 }
+const pageSizes = [25, 50, 100, 200];
+
+function tableListing(item: Listing | null) {
+  if (!item) return null;
+  const { side, key, state, updatedAt, variantCount, url, fields } = item;
+  return {
+    side, key, state, updatedAt, variantCount, url, title: fields.title, inventory: fields.inventory,
+    thumbnail: item.photos?.find(photo => photo.url)?.url,
+    subtitle: item.skus.filter(Boolean).join(', ') || item.groups?.join(', ')
+  };
+}
+
 function stockState(item: Listing) {
   if (item.state === 'sold_out' || (item.state === 'active' && item.fields.inventory !== null && item.fields.inventory <= 0)) return 'sold-out';
   return item.state === 'active' ? 'active' : item.state ? 'inactive' : 'unknown';
@@ -82,8 +94,13 @@ export const load: PageServerLoad = async event => {
     if (side && dateValue(a[side]) !== dateValue(b[side])) return dateValue(a[side]) > dateValue(b[side]) ? -1 : 1;
     return title(a).localeCompare(title(b)) || a.id.localeCompare(b.id);
   });
-  const pageSize = 35, pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const pageSize = pageSizes.find(size => String(size) === params.get('pageSize')) ?? 100;
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const page = Math.min(pageCount, Math.max(1, Math.floor(Number(params.get('page')) || 1)));
+  const pageEntries = filtered.slice((page - 1) * pageSize, page * pageSize).map(row => ({
+    id: row.id, status: row.status, canIgnore: row.canIgnore, ignored: row.ignored,
+    shopify: tableListing(row.shopify), etsy: tableListing(row.etsy)
+  }));
   const selected = entries.find(row => row.id === params.get('item')) ?? null;
   const quickListings = params.get('pane') === 'quick-edit' && selected ? [selected.shopify, selected.etsy].filter((item): item is Listing => item !== null) : [];
   const quickRevision = quickEditVersion(quickListings);
@@ -109,7 +126,8 @@ export const load: PageServerLoad = async event => {
     hosted ? db.shuttleSalePoll.findMany() : []
   ]);
   const lastCheck = grant ? await db.shuttleEtsyCheck.findFirst({ where: { id: 'development', connectedAt: grant.connectedAt } }) : null;
-  const options = selected?.shopify ? etsy.filter(item => !paired.has(item.key) || item.key === selected.etsy?.key) : rows.filter(row => !row.target).map(row => row.item);
+  const options = !selected || selected.ignored || params.get('pane') !== 'details' ? [] :
+    selected.shopify ? etsy.filter(item => !paired.has(item.key) || item.key === selected.etsy?.key) : rows.filter(row => !row.target).map(row => row.item);
   const destinationProfiles = [...new Map((direction === 'SHOPIFY_TO_ETSY' ? etsy : shopify).flatMap(listing => {
     const id = listing.fields.shippingProfile;
     return id ? [[id, listing.shippingNote?.split(' · ')[0] ?? id] as const] : [];
@@ -119,7 +137,7 @@ export const load: PageServerLoad = async event => {
   return {
     quickListings, quickRevision, quickDraft: draft?.revision === quickRevision ? draft.changes as unknown as QuickEditChange[] : [],
     quickDraftStale: !!draft && draft.revision !== quickRevision, quickSaved: params.get('saved') === 'quick-edit',
-    destinationProfiles, chosenProfile, entries: filtered.slice((page - 1) * pageSize, page * pageSize),
+    destinationProfiles, chosenProfile, entries: pageEntries, pageSize, pageSizes,
     matched: activeEntries.filter(r => r.status === 'matched').length, reviewCount: activeEntries.filter(r => r.status === 'review').length,
     total: activeEntries.length, filtered: filtered.length,
     selected, query, view, match, state, group, groups, sort, discrepancy, changed, page, pageCount, live, hosted, connected: !!grant,

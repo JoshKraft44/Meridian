@@ -218,6 +218,43 @@ try:
         expect(napkin).to_contain_text("Unmatched")
         page.reload()
         expect(napkin).to_contain_text("Unmatched")
+        seed_pages = """import {PrismaClient} from '@prisma/client'; const db=new PrismaClient();
+        const workspace=process.env.ADMIN_USERNAME; if(!workspace.startsWith('browser-fixture-')) throw Error('Unexpected test user');
+        const {fields}=await db.shuttleFixture.findFirstOrThrow({where:{workspace,key:'S106'}});
+        const listings=Array.from({length:210},(_,i)=>({
+            workspace,side:'SHOPIFY',key:'PAGE-'+i,updatedAt:new Date(),
+            fields:{...fields,title:'Page test '+i,description:'Detail only description',inventory:0}
+        }));
+        await db.shuttleFixture.createMany({data:listings});
+        await db.shuttleIgnoredListing.createMany({data:listings.slice(0,79).map(({workspace,side,key})=>({workspace,side,key}))});
+        await db.$disconnect();"""
+        subprocess.run(["node", "--input-type=module", "-e", seed_pages], env=env, check=True)
+        response = page.goto(base + "/shuttle?status=ignored&page=3")
+        assert "Detail only description" not in response.text()
+        size = page.get_by_role("combobox", name="Rows per page")
+        expect(size).to_have_value("100")
+        expect(entries).to_have_count(79)
+        expect(page.locator(".page-controls")).to_contain_text("79 results")
+        expect(page.get_by_role("link", name="Next")).to_have_count(0)
+        size.select_option("50")
+        expect(entries).to_have_count(50)
+        page.locator(".page-controls").get_by_role("link", name="Next").click()
+        expect(entries).to_have_count(29)
+        expect(size).to_have_value("50")
+        entries.last.get_by_role("link", name="Quick Edit").click()
+        expect(dialog).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(dialog).not_to_be_visible()
+        expect(entries).to_have_count(29)
+        expect(size).to_have_value("50")
+        size.select_option("200")
+        expect(entries).to_have_count(79)
+        page.get_by_role("link", name="Clear filters").click()
+        expect(size).to_have_value("200")
+        expect(entries.filter(has_text="Page test")).to_have_count(131)
+        page.goto(base + "/shuttle?pageSize=999999")
+        expect(size).to_have_value("100")
+        expect(entries).to_have_count(100)
         page.set_viewport_size({"width": 390, "height": 844})
         if page.evaluate("document.documentElement.scrollWidth > innerWidth"):
             raise AssertionError("Fixture catalog exceeds mobile viewport")
@@ -229,7 +266,7 @@ try:
         page.get_by_role("button", name="Sign out").click()
         expect(page.get_by_label("Password")).to_be_visible()
         browser.close()
-    print("Chromium passed storefront badges and menus, Quick Edit and dismissal, ignore and restore, listing filters, directional diffs, selective updates, transfer replay and persistent notifications.")
+    print("Chromium passed storefront badges and menus, Quick Edit and dismissal, ignore and restore, listing filters, pagination, directional diffs, selective updates, transfer replay and persistent notifications.")
 finally:
     app.terminate()
     app.wait(timeout=15)

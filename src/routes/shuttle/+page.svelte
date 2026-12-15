@@ -20,10 +20,10 @@
   const format = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Edmonton', dateStyle: 'medium', timeStyle: 'short' });
   const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Edmonton', dateStyle: 'medium' });
   const time = (value: Date | string | null | undefined) => value ? format.format(new Date(value)) : 'Unavailable';
-  const stock = (item: Listing) => item.fields.inventory == null ? 'Stock unknown' : item.fields.inventory + ' in stock';
-  const listingState = (item: Listing) => item.state?.replaceAll('_', ' ') ?? 'Status unknown';
+  type ListingRef = Pick<Listing, 'side' | 'key' | 'url'>;
+  const stock = (inventory: number | null) => inventory == null ? 'Stock unknown' : inventory + ' in stock';
   const quantity = (n: number | null) => n == null ? 'Unknown' : n;
-  const listingUrl = (item: Listing | null) => item ? (data.live ? adminListingUrl(item, data.shopifyAdminStore) : item.url) : null;
+  const listingUrl = (item: ListingRef | null) => item ? (data.live ? adminListingUrl(item, data.shopifyAdminStore) : item.url) : null;
   let sourceName = $derived(data.direction === 'SHOPIFY_TO_ETSY' ? 'Shopify' : 'Etsy');
   let targetName = $derived(data.direction === 'SHOPIFY_TO_ETSY' ? 'Etsy' : 'Shopify');
   let selected = $state<FieldKey[]>([]);
@@ -32,7 +32,7 @@
   function params(extra: Record<string, string> = {}) {
     const values = { mode: data.live ? 'live' : 'fixture', store: data.view, status: data.match, state: data.state, sort: data.sort,
       q: data.query, group: data.group, stock: data.discrepancy ? '1' : '', changed: data.changed ? '1' : '',
-      page: String(data.page), item: '', pane: '', profile: '', direction: data.direction, ...extra };
+      page: String(data.page), pageSize: String(data.pageSize), item: '', pane: '', profile: '', direction: data.direction, ...extra };
     return new URLSearchParams(Object.entries(values).filter(([, value]) => value));
   }
   function link(extra: Record<string, string> = {}, anchor = '') {
@@ -73,10 +73,20 @@
 </script>
 
 <svelte:head><title>Shuttle · Meridian</title></svelte:head>
-{#snippet listingKeys(shopify: Listing | null, etsy: Listing | null)}
+{#snippet listingKeys(shopify: ListingRef | null, etsy: ListingRef | null)}
   {@const item = shopify ?? etsy!}
   <input type="hidden" name="side" value={item.side} /><input type="hidden" name="key" value={item.key} />
   {#if shopify && etsy}<input type="hidden" name="pairedEtsy" value={etsy.key} />{/if}
+{/snippet}
+
+{#snippet pageLinks()}
+  {#if data.pageCount > 1}
+    <div class="segments">
+      {#if data.page > 1}<a href={link({ page: String(data.page - 1) })}>Previous</a>{/if}
+      <span>{data.page} / {data.pageCount}</span>
+      {#if data.page < data.pageCount}<a href={link({ page: String(data.page + 1) })}>Next</a>{/if}
+    </div>
+  {/if}
 {/snippet}
 
 <div class="shuttle">
@@ -116,7 +126,18 @@
       <label>Sort by<select class="input" aria-label="Sort by" name="sort" value={data.sort}><option value="title">Title A–Z</option><option value="shopify">Shopify updated</option><option value="etsy">Etsy updated</option></select></label>
       <div class="flags"><label><input type="checkbox" name="stock" value="1" checked={data.discrepancy} /> Stock discrepancies</label>
         <label><input type="checkbox" name="changed" value="1" checked={data.changed} /> Has differences</label>
-        <button class="btn-outline">Filter</button><a href={link({ q: '', state: '', status: '', stock: '', changed: '', group: '', page: '' })}>Clear filters</a>
+        <div class="filter-actions">
+          <button class="btn-outline">Filter</button><a href={link({ q: '', state: '', status: '', stock: '', changed: '', group: '', page: '' })}>Clear filters</a>
+        </div>
+        <div class="page-controls">
+          <small>{data.filtered} {data.filtered === 1 ? 'result' : 'results'}</small>
+          <label>Rows per page
+            <select class="input" name="pageSize" value={data.pageSize} onchange={event => event.currentTarget.form?.requestSubmit()}>
+              {#each data.pageSizes as size}<option value={size}>{size}</option>{/each}
+            </select>
+          </label>
+          {@render pageLinks()}
+        </div>
       </div>
     </form>
     <div class="scroll">
@@ -125,16 +146,15 @@
         <tbody>
           {#each data.entries as row (row.id)}
             {@const primary = (data.view === 'etsy' ? row.etsy : row.shopify) ?? row.etsy!}
-            {@const photo = primary.photos?.find(p => p.url)}
             <tr>
               <td class="listing"><a href={link({ item: row.id, pane: 'details' })} class="identity">
-                {#if photo?.url}<img src={photo.url} alt="" loading="lazy" width="46" height="46" />{:else}<span class="thumbnail" aria-hidden="true">{primary.fields.title[0]?.toUpperCase()}</span>{/if}
-                <span><strong title={primary.fields.title}>{primary.fields.title}</strong><small>{primary.skus.filter(Boolean).join(', ') || primary.groups?.join(', ') || names[primary.side]}</small></span>
+                {#if primary.thumbnail}<img src={primary.thumbnail} alt="" loading="lazy" width="46" height="46" />{:else}<span class="thumbnail" aria-hidden="true">{primary.title[0]?.toUpperCase()}</span>{/if}
+                <span><strong title={primary.title}>{primary.title}</strong><small>{primary.subtitle || names[primary.side]}</small></span>
               </a></td>
               {#each [row.shopify, row.etsy] as item}
                 <td class="store">
                   {#if item}
-                    <strong>{stock(item)} <span class="dot">·</span> <span class="state">{listingState(item)}</span></strong>
+                    <strong>{stock(item.inventory)} <span class="dot">·</span> <span class="state">{item.state?.replaceAll('_', ' ') ?? 'Status unknown'}</span></strong>
                     <span class="platform">{item.key}</span>
                     <small title={item.updatedAt ? 'Updated ' + time(item.updatedAt) + ' MT' : undefined}>
                       {#if item.updatedAt}<time datetime={item.updatedAt} aria-label={'Updated ' + time(item.updatedAt)}>{date.format(new Date(item.updatedAt))}</time>{:else}Update date unavailable{/if}
@@ -183,7 +203,7 @@
     </div>
     {#if !data.entries.length}<p class="empty">{data.total ? 'No listings match these filters.' : 'No catalog snapshot yet. Check import progress under Connections.'}</p>{/if}
     <footer class="pagination"><small>{data.filtered} results · {data.view === 'all' ? 'Both storefronts' : data.view === 'shopify' ? 'Shopify filters' : 'Etsy filters'}</small>
-      {#if data.pageCount > 1}<div class="segments">{#if data.page > 1}<a href={link({ page: String(data.page - 1) })}>Previous</a>{/if}<span>{data.page} / {data.pageCount}</span>{#if data.page < data.pageCount}<a href={link({ page: String(data.page + 1) })}>Next</a>{/if}</div>{/if}
+      {@render pageLinks()}
     </footer>
   </section>
 
@@ -424,7 +444,10 @@
 
   .panel, .dialog { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
   .catalog-header { padding: 0 1.1rem; border-bottom: 1px solid var(--line); }
-  .pagination { padding: .7rem 1.1rem; border-top: 1px solid var(--line); }
+  .pagination { padding: .7rem 1.1rem; border-top: 1px solid var(--line); flex-wrap: wrap; }
+  .filter-actions, .page-controls { display: flex; align-items: center; gap: .5rem 1rem; }
+  .page-controls { margin-left: auto; flex-wrap: wrap; }
+  .page-controls select { width: auto; margin-top: 0; }
   .segments { display: inline-flex; align-items: center; gap: .18rem; font-size: .875rem; color: var(--secondary); }
   .segments a, .segments span { padding: .38rem .65rem; border-radius: 5px; white-space: nowrap; }
   .segments a:hover { background: var(--surface-raised); color: var(--text); }
@@ -594,6 +617,7 @@
     nav { order: 3; width: 100%; gap: 1rem; }
     .heading, .catalog-header, .notice, .preview-head { flex-wrap: wrap; align-items: start; }
     .catalog-header { gap: .05rem; padding-bottom: .55rem; }
+    .page-controls { margin-left: 0; width: 100%; justify-content: space-between; }
     .filters, .pair-details, .plan { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .dialog { padding: .9rem; }
     .change { grid-template-columns: 1fr; }

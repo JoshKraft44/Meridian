@@ -70,10 +70,13 @@ export async function checkRelease(db, revision) {
       const snapshots = await db.shuttleCatalogRun.findMany({ where: { importedAt: { not: null } } });
       if (snapshots.length === 2) {
         const report = await request('/shuttle?mode=live');
-        const statement = (await report.text()).match(/(\d+) matched · (\d+) need review · (\d+) entries/);
+        const html = await report.text();
+        const statement = html.match(/(\d+) matched · (\d+) need review · (\d+) entries/);
         if (!report.ok || !statement) throw new Error('Signed-in live catalog did not load');
+        const displayed = html.match(/<tbody\b[^>]*>([\s\S]*?)<\/tbody>/)?.[1].match(/<tr\b/g)?.length ?? 0;
+        if (displayed !== Math.min(100, Number(statement[3]))) throw new Error('Unexpected first page size in the live catalog');
         const counts = await db.shuttleCatalogItem.groupBy({ by: ['side'], _count: { key: true } });
-        console.log('Live catalog workspace', JSON.stringify({ counts, matches: Number(statement[1]), review: Number(statement[2]), entries: Number(statement[3]) }));
+        console.log('Live catalog workspace', JSON.stringify({ counts, matches: Number(statement[1]), review: Number(statement[2]), entries: Number(statement[3]), displayed }));
         const listing = await db.shuttleCatalogItem.findFirst({ where: { side: 'SHOPIFY' }, orderBy: { key: 'asc' } });
         if (listing) {
           const edit = await request('/shuttle?' + new URLSearchParams({ mode: 'live', pane: 'quick-edit', item: listing.key }));
